@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { requireAuthenticatedUser } from '@/lib/auth-server';
 import { parseCompanyQuery } from '@/lib/normalize';
 import { getClientIp } from '@/lib/rate-limit';
 import { runSearch, type SearchOutcome } from '@/lib/search-service';
@@ -21,8 +22,11 @@ function toJsonResponse(outcome: SearchOutcome) {
   );
 }
 
-/** GET /api/search?q=stripe - plain JSON (handy for curl / health checks). */
+/** GET /api/search?q=stripe - plain JSON (requires Bearer token). */
 export async function GET(req: NextRequest) {
+  const auth = await requireAuthenticatedUser(req.headers);
+  if (!auth.ok) return NextResponse.json({ error: auth.message }, { status: auth.status });
+
   const parsed = parseCompanyQuery(req.nextUrl.searchParams.get('q'));
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
   try {
@@ -35,11 +39,14 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * POST /api/search  { "query": "Stripe", "stream": true }
+ * POST /api/search  { "query": "Stripe", "stream": true } (requires Bearer token)
  * With `stream: true` the response is NDJSON: live `step` events followed by a
  * final `result` or `error` event, which drives the UI's discovery status steps.
  */
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthenticatedUser(req.headers);
+  if (!auth.ok) return NextResponse.json({ error: auth.message }, { status: auth.status });
+
   let body: unknown;
   try {
     body = await req.json();

@@ -1,6 +1,7 @@
 'use client';
 
 import { Database, Mail, ShieldCheck } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppliedTracker } from '@/components/AppliedTracker';
 import { EmailResultsTable } from '@/components/EmailResultsTable';
@@ -10,6 +11,7 @@ import { ProfileModal } from '@/components/ProfileModal';
 import { SearchConsole, type StepMap } from '@/components/SearchConsole';
 import { useToast } from '@/components/Toast';
 import { copyToClipboard } from '@/lib/compose';
+import { getBrowserClient } from '@/lib/supabase';
 import { EMPTY_PROFILE } from '@/lib/templates';
 import type {
   EmailRecord,
@@ -26,8 +28,8 @@ import { useLocalStorage } from '@/lib/use-local-storage';
 
 function freshSteps(): StepMap {
   return {
-    cache: { state: 'active' },
-    search: { state: 'pending' },
+    cache: { state: 'skipped', detail: 'Live web mode' },
+    search: { state: 'active' },
     scrape: { state: 'pending' },
     mx: { state: 'pending' },
     persist: { state: 'pending' },
@@ -36,20 +38,40 @@ function freshSteps(): StepMap {
 
 export default function HomePage() {
   const notify = useToast();
+  const router = useRouter();
 
   const [stats, setStats] = useState<DbStats | null>(null);
   const [loading, setLoading] = useState(false);
   const [steps, setSteps] = useState<StepMap | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SearchResult | null>(null);
+  const [externalQuery, setExternalQuery] = useState<string | null>(null);
+  const resumedQueryRef = useRef<string | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [votingId, setVotingId] = useState<string | null>(null);
 
-  const { user, loading: authLoading, signOut } = useAuth();
+  const { user, accessToken, loading: authLoading, signOut } = useAuth();
   const [profile, setProfile, profileHydrated] = useLocalStorage<UserProfile>('internmail:profile:v1', EMPTY_PROFILE);
   const [tracker, setTracker] = useLocalStorage<TrackerEntry[]>('internmail:tracker:v1', []);
   const [myVotes, setMyVotes] = useLocalStorage<Record<string, VoteType[]>>('internmail:votes:v1', {});
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      abortRef.current?.abort();
+      setResult(null);
+      setSteps(null);
+      setError(null);
+      setSelectedIds(new Set());
+    }
+  }, [authLoading, user]);
+
+  const getFreshToken = useCallback(async () => {
+    const client = getBrowserClient();
+    if (!client) return accessToken;
+    const { data } = await client.auth.getSession();
+    return data.session?.access_token ?? accessToken;
+  }, [accessToken]);
 
   useEffect(() => {
     if (!profileHydrated || !user || profile.user_name) return;
@@ -96,6 +118,13 @@ export default function HomePage() {
 
   const handleSearch = useCallback(
     async (query: string) => {
+      const token = await getFreshToken();
+      if (!token) {
+        notify(`Please sign in to search for ${query}.`, 'info');
+        router.push(`/login?q=${encodeURIComponent(query)}`);
+        return;
+      }
+
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -107,7 +136,10 @@ export default function HomePage() {
       try {
         const res = await fetch('/api/search', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({ query, stream: true }),
           signal: controller.signal,
         });
@@ -191,8 +223,19 @@ export default function HomePage() {
         setLoading(false);
       }
     },
-    [applyResult, refreshStats, notify],
+    [applyResult, getFreshToken, refreshStats, notify, router],
   );
+
+  // Automatically continue a pending search after the user returns from /login?q=...
+  useEffect(() => {
+    if (authLoading || !user || typeof window === 'undefined') return;
+    const pending = new URLSearchParams(window.location.search).get('q')?.trim();
+    if (!pending || resumedQueryRef.current === pending) return;
+    resumedQueryRef.current = pending;
+    window.history.replaceState({}, '', '/');
+    setExternalQuery(pending);
+    void handleSearch(pending);
+  }, [authLoading, user, handleSearch]);
 
   const handleToggle = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -222,11 +265,19 @@ export default function HomePage() {
 
   const handleVote = useCallback(
     async (email: EmailRecord, voteType: VoteType) => {
+      const token = await getFreshToken();
+      if (!user || !token) {
+        notify('Please sign in to vote on email accuracy.', 'error');
+        return;
+      }
       setVotingId(email.id);
       try {
         const res = await fetch('/api/vote', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({ emailId: email.id, voteType }),
         });
         const json = (await res.json().catch(() => ({}))) as Partial<VoteResponse> & { error?: string };
@@ -269,7 +320,7 @@ export default function HomePage() {
         setVotingId(null);
       }
     },
-    [notify, setMyVotes],
+    [getFreshToken, notify, setMyVotes, user],
   );
 
   const handleCopy = useCallback(
@@ -344,6 +395,8 @@ export default function HomePage() {
           steps={steps}
           error={error}
           compact={Boolean(result)}
+          canAutocomplete={false}
+          externalQuery={externalQuery}
         />
 
         {result ? (
@@ -380,8 +433,8 @@ export default function HomePage() {
           <div className="mx-auto mt-12 grid max-w-4xl gap-4 sm:grid-cols-3">
             <FeatureTile
               icon={<Database className="size-4 text-success" />}
-              title="Cache-first lookup"
-              body="Cached companies resolve in milliseconds. New searches crawl public careers & contact pages automatically."
+              title="Live multi-source search"
+              body="Searches LinkedIn, Reddit, Hacker News, blogs, and company sites live across the internet."
             />
             <FeatureTile
               icon={<ShieldCheck className="size-4 text-primary" />}

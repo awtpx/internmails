@@ -77,22 +77,29 @@ export function Navbar({
         </div>
 
         <nav className="ml-auto flex items-center gap-1.5">
-          <button type="button" onClick={onOpenTracker} className="btn btn-ghost px-2.5 sm:px-3">
-            <ClipboardList className="size-4" />
-            <span className="hidden sm:inline">Applications</span>
-            {trackerCount > 0 && (
-              <span className="rounded-full bg-primary-tint px-1.5 text-[11px] font-semibold leading-[18px] text-primary">
-                {trackerCount}
-              </span>
-            )}
-          </button>
-          <button type="button" onClick={onOpenProfile} className="btn btn-secondary relative px-2.5 sm:px-3">
-            <UserRound className="size-4" />
-            <span className="hidden sm:inline">My Profile Defaults</span>
-            {!profileComplete && (
-              <span className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-surface bg-primary" aria-label="Profile incomplete" />
-            )}
-          </button>
+          {user && (
+            <>
+              <button type="button" onClick={onOpenTracker} className="btn btn-ghost px-2.5 sm:px-3">
+                <ClipboardList className="size-4" />
+                <span className="hidden sm:inline">Applications</span>
+                {trackerCount > 0 && (
+                  <span className="rounded-full bg-primary-tint px-1.5 text-[11px] font-semibold leading-[18px] text-primary">
+                    {trackerCount}
+                  </span>
+                )}
+              </button>
+              <button type="button" onClick={onOpenProfile} className="btn btn-secondary relative px-2.5 sm:px-3">
+                <UserRound className="size-4" />
+                <span className="hidden sm:inline">My Profile Defaults</span>
+                {!profileComplete && (
+                  <span
+                    className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-surface bg-primary"
+                    aria-label="Profile incomplete"
+                  />
+                )}
+              </button>
+            </>
+          )}
           {!authLoading &&
             (user ? (
               <div className="ml-1 flex items-center gap-1.5 border-l border-line pl-2">
@@ -113,7 +120,7 @@ export function Navbar({
                 </button>
               </div>
             ) : (
-              <div className="ml-1 flex items-center gap-1.5 border-l border-line pl-2">
+              <div className="flex items-center gap-1.5">
                 <Link href="/login" className="btn btn-ghost px-2.5 text-xs sm:px-3">
                   <LogIn className="size-3.5" />
                   <span>Log in</span>

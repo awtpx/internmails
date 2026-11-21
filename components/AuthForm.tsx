@@ -45,7 +45,7 @@ function syncNameToLocalProfile(fullName: string) {
   }
 }
 
-export function AuthForm({ mode }: { mode: Mode }) {
+export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: boolean }) {
   const router = useRouter();
   const notify = useToast();
 
@@ -61,21 +61,33 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
+  const [pendingQuery, setPendingQuery] = useState<string | null>(null);
 
-  // Redirect already signed-in users back to the console.
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const q = new URLSearchParams(window.location.search).get('q')?.trim();
+    if (q) setPendingQuery(q);
+  }, []);
+
+  const nextUrl = pendingQuery ? `/?q=${encodeURIComponent(pendingQuery)}` : '/';
+  const querySuffix = pendingQuery ? `?q=${encodeURIComponent(pendingQuery)}` : '';
+
+  // Redirect already signed-in users back to the console when on /login or /signup.
+  useEffect(() => {
+    if (embedded) return;
     const client = getBrowserClient();
     if (!client) return;
     let mounted = true;
     void client.auth.getSession().then(({ data }) => {
       if (mounted && data.session?.user) {
-        router.replace('/');
+        const q = new URLSearchParams(window.location.search).get('q')?.trim();
+        router.replace(q ? `/?q=${encodeURIComponent(q)}` : '/');
       }
     });
     return () => {
       mounted = false;
     };
-  }, [router]);
+  }, [embedded, router]);
 
   const isSignup = mode === 'signup';
 
@@ -123,7 +135,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
           password,
           options: {
             data: { full_name: fullName.trim() },
-            emailRedirectTo: `${window.location.origin}/login`,
+            emailRedirectTo: `${window.location.origin}/login${querySuffix}`,
           },
         });
         if (authErr) {
@@ -133,7 +145,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
         syncNameToLocalProfile(fullName);
         if (data.session) {
           notify('Account created. Welcome to InternMail!', 'success');
-          router.push('/');
+          router.push(nextUrl);
           router.refresh();
         } else {
           setNeedsVerification(true);
@@ -156,7 +168,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
         const metaName = (data.user?.user_metadata as { full_name?: string } | undefined)?.full_name;
         if (metaName) syncNameToLocalProfile(metaName);
         notify('Signed in to InternMail.', 'success');
-        router.push('/');
+        router.push(nextUrl);
         router.refresh();
       }
     } catch {
@@ -206,47 +218,40 @@ export function AuthForm({ mode }: { mode: Mode }) {
     }
   };
 
-  return (
-    <div className="flex min-h-screen flex-col bg-canvas">
-      <header className="border-b border-line bg-glass backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2.5">
-            <Logo />
-            <span className="font-display text-[17px] font-semibold tracking-tight text-ink">
-              Intern<span className="text-primary">Mail</span>
+  const card = (
+    <div className="w-full max-w-md">
+      <div className="card overflow-hidden">
+        <div className="border-b border-line bg-panel px-6 py-5">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-primary-tint text-primary">
+              {isSignup ? <UserPlus className="size-4.5" /> : <LogIn className="size-4.5" />}
             </span>
-            <span className="hidden rounded border border-line bg-panel px-1.5 py-px font-mono text-[10.5px] font-medium uppercase tracking-wider text-muted sm:inline">
-              Console
-            </span>
-          </Link>
-          <Link href="/" className="btn btn-ghost text-xs">
-            <ArrowLeft className="size-3.5" /> Back to Console
-          </Link>
-        </div>
-      </header>
-
-      <main className="flex flex-1 items-center justify-center px-4 py-12">
-        <div className="w-full max-w-md">
-          <div className="card overflow-hidden">
-            <div className="border-b border-line bg-panel px-6 py-5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-9 items-center justify-center rounded-lg bg-primary-tint text-primary">
-                  {isSignup ? <UserPlus className="size-4.5" /> : <LogIn className="size-4.5" />}
-                </span>
-                <div>
-                  <h1 className="font-display text-lg font-semibold tracking-tight text-ink">
-                    {isSignup ? 'Create your InternMail account' : 'Sign in to InternMail'}
-                  </h1>
-                  <p className="text-xs text-muted">
-                    {isSignup
-                      ? 'Free forever — sync your name and start sending internship pitches.'
-                      : 'Access the discovery console and your outreach workspace.'}
-                  </p>
-                </div>
-              </div>
+            <div>
+              <h1 className="font-display text-lg font-semibold tracking-tight text-ink">
+                {isSignup ? 'Create your InternMail account' : 'Sign in to InternMail'}
+              </h1>
+              <p className="text-xs text-muted">
+                {isSignup
+                  ? 'Free forever — sync your name and start sending internship pitches.'
+                  : embedded
+                    ? 'Sign in with your account to search company domains and emails.'
+                    : 'Access the discovery console and your outreach workspace.'}
+              </p>
             </div>
+          </div>
+        </div>
 
             <form onSubmit={handleSubmit} className="space-y-4 p-6" noValidate>
+              {pendingQuery && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-primary-focus bg-primary-tint/50 px-3.5 py-2.5 text-[13px] text-ink">
+                  <Lock className="mt-0.5 size-4 shrink-0 text-primary" />
+                  <span>
+                    {isSignup ? 'Create an account' : 'Sign in'} to continue searching for{' '}
+                    <strong className="font-semibold">&ldquo;{pendingQuery}&rdquo;</strong>.
+                  </span>
+                </div>
+              )}
+
               {!isSupabaseConfigured && (
                 <div className="flex items-start gap-2.5 rounded-lg border border-strong-line bg-panel px-3.5 py-2.5 text-xs text-strong">
                   <TriangleAlert className="mt-0.5 size-4 shrink-0" />
@@ -428,14 +433,14 @@ export function AuthForm({ mode }: { mode: Mode }) {
               {isSignup ? (
                 <>
                   Already have an account?{' '}
-                  <Link href="/login" className="font-semibold text-primary hover:underline">
+                  <Link href={`/login${querySuffix}`} className="font-semibold text-primary hover:underline">
                     Sign in
                   </Link>
                 </>
               ) : (
                 <>
                   New to InternMail?{' '}
-                  <Link href="/signup" className="font-semibold text-primary hover:underline">
+                  <Link href={`/signup${querySuffix}`} className="font-semibold text-primary hover:underline">
                     Create a free account
                   </Link>
                 </>
@@ -443,7 +448,29 @@ export function AuthForm({ mode }: { mode: Mode }) {
             </div>
           </div>
         </div>
-      </main>
+  );
+
+  if (embedded) return card;
+
+  return (
+    <div className="flex min-h-screen flex-col bg-canvas">
+      <header className="border-b border-line bg-glass backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between px-4 sm:px-6">
+          <Link href="/" className="flex items-center gap-2.5">
+            <Logo />
+            <span className="font-display text-[17px] font-semibold tracking-tight text-ink">
+              Intern<span className="text-primary">Mail</span>
+            </span>
+            <span className="hidden rounded border border-line bg-panel px-1.5 py-px font-mono text-[10.5px] font-medium uppercase tracking-wider text-muted sm:inline">
+              Console
+            </span>
+          </Link>
+          <Link href="/" className="btn btn-ghost text-xs">
+            <ArrowLeft className="size-3.5" /> Back to Console
+          </Link>
+        </div>
+      </header>
+      <main className="flex flex-1 items-center justify-center px-4 py-12">{card}</main>
     </div>
   );
 }

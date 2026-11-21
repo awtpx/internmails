@@ -6,6 +6,7 @@ import { getBrowserClient } from './supabase';
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -19,12 +20,14 @@ export function useAuth() {
     void client.auth.getSession().then(({ data }) => {
       if (!active) return;
       setUser(data.session?.user ?? null);
+      setAccessToken(data.session?.access_token ?? null);
       setLoading(false);
     });
 
     const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
       setUser(session?.user ?? null);
+      setAccessToken(session?.access_token ?? null);
       setLoading(false);
     });
 
@@ -40,5 +43,5 @@ export function useAuth() {
     await client.auth.signOut();
   }, []);
 
-  return { user, loading, signOut };
+  return { user, accessToken, loading, signOut };
 }

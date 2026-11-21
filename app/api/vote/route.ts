@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { requireAuthenticatedUser } from '@/lib/auth-server';
 import { getClientIp, isDuplicateVote, limiters } from '@/lib/rate-limit';
 import { getAdminClient, getServerAnonClient } from '@/lib/supabase';
 import type { VoteResponse, VoteType } from '@/lib/types';
@@ -10,6 +11,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** POST /api/vote { "emailId": "<uuid>", "voteType": "upvote" | "bounce" } */
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthenticatedUser(req.headers);
+  if (!auth.ok) return NextResponse.json({ error: auth.message }, { status: auth.status });
+
   let body: { emailId?: unknown; voteType?: unknown };
   try {
     body = (await req.json()) ?? {};

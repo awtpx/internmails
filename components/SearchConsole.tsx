@@ -44,12 +44,16 @@ export function SearchConsole({
   steps,
   error,
   compact,
+  canAutocomplete = true,
+  externalQuery,
 }: {
   onSearch: (query: string) => void;
   loading: boolean;
   steps: StepMap | null;
   error: string | null;
   compact: boolean;
+  canAutocomplete?: boolean;
+  externalQuery?: string | null;
 }) {
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -59,8 +63,18 @@ export function SearchConsole({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
+  useEffect(() => {
+    if (externalQuery) {
+      setQuery(externalQuery);
+    }
+  }, [externalQuery]);
+
   // Instant Supabase autocomplete (anon client, RLS-protected, trigram index).
   useEffect(() => {
+    if (!canAutocomplete) {
+      setSuggestions([]);
+      return;
+    }
     const client = getBrowserClient();
     const term = query.trim().toLowerCase().replace(/[%_,()]/g, '');
     if (!client || term.length < 1) {
@@ -90,7 +104,7 @@ export function SearchConsole({
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [query]);
+  }, [query, canAutocomplete]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -250,12 +264,13 @@ export function SearchConsole({
 }
 
 function DiscoverySteps({ steps, compact }: { steps: StepMap; compact: boolean }) {
+  const visibleSteps = STEP_ORDER.filter((s) => s.key !== 'cache');
   return (
     <ol
-      className={`mt-4 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-5 ${compact ? '' : 'mx-auto max-w-4xl'}`}
+      className={`mt-4 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-4 ${compact ? '' : 'mx-auto max-w-4xl'}`}
       aria-label="Discovery progress"
     >
-      {STEP_ORDER.map(({ key, label }, i) => {
+      {visibleSteps.map(({ key, label }, i) => {
         const s = steps[key];
         const Icon =
           s.state === 'active' ? LoaderCircle : s.state === 'done' ? CircleCheck : CircleDashed;
