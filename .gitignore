@@ -1,0 +1,21 @@
+# dependencies
+/node_modules
+
+# next.js
+/.next/
+/out/
+next-env.d.ts
+*.tsbuildinfo
+
+# env files (never commit real keys)
+.env
+.env.local
+.env.*.local
+
+# logs & OS
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# vercel
+.vercel

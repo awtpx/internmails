@@ -1,0 +1,389 @@
+'use client';
+
+import { Database, Mail, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppliedTracker } from '@/components/AppliedTracker';
+import { EmailResultsTable } from '@/components/EmailResultsTable';
+import { GmailComposer } from '@/components/GmailComposer';
+import { Navbar, type DbStats } from '@/components/Navbar';
+import { ProfileModal } from '@/components/ProfileModal';
+import { SearchConsole, type StepMap } from '@/components/SearchConsole';
+import { useToast } from '@/components/Toast';
+import { copyToClipboard } from '@/lib/compose';
+import { EMPTY_PROFILE } from '@/lib/templates';
+import type {
+  EmailRecord,
+  SearchResult,
+  StreamEvent,
+  TrackerEntry,
+  TrackerStatus,
+  UserProfile,
+  VoteResponse,
+  VoteType,
+} from '@/lib/types';
+import { useLocalStorage } from '@/lib/use-local-storage';
+
+function freshSteps(): StepMap {
+  return {
+    cache: { state: 'active' },
+    search: { state: 'pending' },
+    scrape: { state: 'pending' },
+    mx: { state: 'pending' },
+    persist: { state: 'pending' },
+  };
+}
+
+export default function HomePage() {
+  const notify = useToast();
+
+  const [stats, setStats] = useState<DbStats | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [steps, setSteps] = useState<StepMap | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<SearchResult | null>(null);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [votingId, setVotingId] = useState<string | null>(null);
+
+  const [profile, setProfile] = useLocalStorage<UserProfile>('internmail:profile:v1', EMPTY_PROFILE);
+  const [tracker, setTracker] = useLocalStorage<TrackerEntry[]>('internmail:tracker:v1', []);
+  const [myVotes, setMyVotes] = useLocalStorage<Record<string, VoteType[]>>('internmail:votes:v1', {});
+
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [trackerOpen, setTrackerOpen] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+
+  const refreshStats = useCallback(async (fresh = false) => {
+    try {
+      const res = await fetch(fresh ? '/api/stats?fresh=1' : '/api/stats', { cache: 'no-store' });
+      if (res.ok) setStats((await res.json()) as DbStats);
+    } catch {
+      // Keep previous stats if offline.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStats(false);
+  }, [refreshStats]);
+
+  // Auto-select all discovered emails so they populate the To: field immediately.
+  const applyResult = useCallback((data: SearchResult) => {
+    setResult(data);
+    setSelectedIds(new Set(data.emails.map((e) => e.id)));
+  }, []);
+
+  const handleSearch = useCallback(
+    async (query: string) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setLoading(true);
+      setError(null);
+      setSteps(freshSteps());
+
+      try {
+        const res = await fetch('/api/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query, stream: true }),
+          signal: controller.signal,
+        });
+
+        const contentType = res.headers.get('content-type') ?? '';
+        if (!res.ok || contentType.includes('application/json')) {
+          const json = (await res.json().catch(() => ({}))) as SearchResult & { error?: string };
+          if (!res.ok) {
+            setError(json.error ?? `Request failed (${res.status}).`);
+            setSteps(null);
+          } else {
+            applyResult(json);
+          }
+          return;
+        }
+
+        if (!res.body) {
+          setError('Empty response from search server.');
+          return;
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let receivedOutcome = false;
+
+        const processLine = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          let ev: StreamEvent;
+          try {
+            ev = JSON.parse(trimmed) as StreamEvent;
+          } catch {
+            return;
+          }
+          if (ev.type === 'step') {
+            setSteps((prev) =>
+              prev ? { ...prev, [ev.step]: { state: ev.state, detail: ev.detail } } : prev,
+            );
+          } else if (ev.type === 'result') {
+            receivedOutcome = true;
+            applyResult(ev.data);
+            if (ev.data.source === 'live_discovery' && ev.data.persisted) {
+              void refreshStats(true);
+            }
+          } else if (ev.type === 'error') {
+            receivedOutcome = true;
+            setError(ev.message);
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) processLine(line);
+        }
+        if (buffer) processLine(buffer);
+
+        if (!receivedOutcome) {
+          setError('Search stream ended unexpectedly. Please try again.');
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        setError('Network error while searching. Check your connection and try again.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyResult, refreshStats],
+  );
+
+  const handleToggle = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const handleToggleAll = useCallback(
+    (checked: boolean) => {
+      if (!result) return;
+      setSelectedIds(checked ? new Set(result.emails.map((e) => e.id)) : new Set());
+    },
+    [result],
+  );
+
+  const handleVote = useCallback(
+    async (email: EmailRecord, voteType: VoteType) => {
+      setVotingId(email.id);
+      try {
+        const res = await fetch('/api/vote', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailId: email.id, voteType }),
+        });
+        const json = (await res.json().catch(() => ({}))) as Partial<VoteResponse> & { error?: string };
+        if (!res.ok) {
+          notify(json.error ?? 'Could not record vote.', 'error');
+          return;
+        }
+        setMyVotes((prev) => ({
+          ...prev,
+          [email.id]: [...new Set([...(prev[email.id] ?? []), voteType])],
+        }));
+        setResult((prev) => {
+          if (!prev) return prev;
+          const emails = prev.emails
+            .map((e) =>
+              e.id === email.id
+                ? {
+                    ...e,
+                    upvotes: json.upvotes ?? e.upvotes,
+                    bounce_reports: json.bounce_reports ?? e.bounce_reports,
+                  }
+                : e,
+            )
+            .filter((e) => !(e.id === email.id && json.is_active === false));
+          return { ...prev, emails };
+        });
+        if (json.is_active === false) {
+          setSelectedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(email.id);
+            return next;
+          });
+          notify('Address deactivated after 3 bounce reports.', 'info');
+        } else {
+          notify(voteType === 'upvote' ? 'Thanks for confirming this email works!' : 'Bounce report recorded.', 'success');
+        }
+      } catch {
+        notify('Network error while recording vote.', 'error');
+      } finally {
+        setVotingId(null);
+      }
+    },
+    [notify, setMyVotes],
+  );
+
+  const handleCopy = useCallback(
+    async (text: string, label: string) => {
+      const ok = await copyToClipboard(text);
+      notify(ok ? label : 'Could not copy to clipboard.', ok ? 'success' : 'error');
+    },
+    [notify],
+  );
+
+  const selectedEmails = useMemo(() => {
+    if (!result) return [];
+    return result.emails.filter((e) => selectedIds.has(e.id));
+  }, [result, selectedIds]);
+
+  const profileComplete = Boolean(profile.user_name && profile.role && profile.skills);
+
+  const handleSentLog = useCallback(
+    (entry: {
+      company: string;
+      domain: string | null;
+      to: string;
+      bcc: string[];
+      subject: string;
+      template: string;
+    }) => {
+      const now = new Date().toISOString();
+      const id =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setTracker((prev) => [{ ...entry, id, status: 'Drafted', createdAt: now, updatedAt: now }, ...prev]);
+    },
+    [setTracker],
+  );
+
+  const handleUpdateTrackerStatus = useCallback(
+    (id: string, status: TrackerStatus) => {
+      setTracker((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, status, updatedAt: new Date().toISOString() } : item)),
+      );
+    },
+    [setTracker],
+  );
+
+  const handleDeleteTracker = useCallback(
+    (id: string) => {
+      setTracker((prev) => prev.filter((item) => item.id !== id));
+    },
+    [setTracker],
+  );
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <Navbar
+        stats={stats}
+        trackerCount={tracker.length}
+        profileComplete={profileComplete}
+        onOpenProfile={() => setProfileOpen(true)}
+        onOpenTracker={() => setTrackerOpen(true)}
+      />
+
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-16 sm:px-6">
+        <SearchConsole
+          onSearch={handleSearch}
+          loading={loading}
+          steps={steps}
+          error={error}
+          compact={Boolean(result)}
+        />
+
+        {result ? (
+          <div className="mt-6 grid items-start gap-6 lg:grid-cols-12">
+            <div className="min-w-0 lg:col-span-7">
+              <EmailResultsTable
+                result={result}
+                selected={selectedIds}
+                onToggle={handleToggle}
+                onToggleAll={handleToggleAll}
+                onVote={handleVote}
+                votes={myVotes}
+                votingId={votingId}
+                onCopy={handleCopy}
+              />
+            </div>
+            <div className="min-w-0 lg:sticky lg:top-20 lg:col-span-5">
+              <GmailComposer
+                companyName={result.company.name}
+                domain={result.company.domain}
+                selectedEmails={selectedEmails}
+                totalCompanyEmails={result.emails.length}
+                onSelectAllEmails={() => handleToggleAll(true)}
+                onClearEmails={() => handleToggleAll(false)}
+                onUnselectEmail={handleToggle}
+                profile={profile}
+                onOpenProfile={() => setProfileOpen(true)}
+                onSentLog={handleSentLog}
+                onNotify={notify}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="mx-auto mt-12 grid max-w-4xl gap-4 sm:grid-cols-3">
+            <FeatureTile
+              icon={<Database className="size-4 text-success" />}
+              title="Cache-first lookup"
+              body="Cached companies resolve in milliseconds. New searches crawl public careers & contact pages automatically."
+            />
+            <FeatureTile
+              icon={<ShieldCheck className="size-4 text-primary" />}
+              title="DNS MX verification"
+              body="Every discovered domain is checked against live DNS MX mail servers, filtering out dead or noreply addresses."
+            />
+            <FeatureTile
+              icon={<Mail className="size-4 text-console" />}
+              title="One-click Gmail draft"
+              body="Auto-assigns To: and Bcc:, fills your profile variables, and opens Gmail on desktop or Mail on mobile."
+            />
+          </div>
+        )}
+      </main>
+
+      <ProfileModal
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        profile={profile}
+        onSave={(next) => {
+          setProfile(next);
+          notify('Profile defaults saved locally.', 'success');
+        }}
+      />
+
+      <AppliedTracker
+        open={trackerOpen}
+        onClose={() => setTrackerOpen(false)}
+        entries={tracker}
+        onUpdateStatus={handleUpdateTrackerStatus}
+        onDelete={handleDeleteTracker}
+        onClearAll={() => {
+          setTracker([]);
+          notify('Application history cleared.', 'info');
+        }}
+        onSearchCompany={(company) => void handleSearch(company)}
+      />
+    </div>
+  );
+}
+
+function FeatureTile({ icon, title, body }: { icon: React.ReactNode; title: string; body: string }) {
+  return (
+    <div className="card p-4">
+      <div className="mb-2 flex items-center gap-2">
+        <span className="flex size-7 items-center justify-center rounded-md border border-line bg-panel">{icon}</span>
+        <h3 className="font-display text-sm font-semibold text-ink">{title}</h3>
+      </div>
+      <p className="text-[13px] leading-5 text-muted">{body}</p>
+    </div>
+  );
+}

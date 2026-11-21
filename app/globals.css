@@ -1,0 +1,351 @@
+@import 'tailwindcss';
+
+/* =====================================================================
+   root.css - Google Cloud style enterprise light palette.
+   These are the ONLY colors used anywhere in the app.
+   ===================================================================== */
+:root {
+  --color-1: #121317; /* Primary high-contrast ink / headings */
+  --color-2: #45474D; /* Secondary body text */
+  --color-3: #FFFFFF; /* Pure white card & modal surfaces */
+  --color-4: #3C4043; /* Google Cloud console dark gray text/icons */
+  --color-5: #202124; /* Strong emphasis text */
+  --color-6: #000000; /* Pure black */
+  --color-7: #2122260F; /* Subtle 1px divider borders */
+  --color-8: #5F6368; /* Muted metadata / labels / helper text */
+  --color-9: #0000000F; /* Light border */
+  --color-10: #1A73E8; /* Primary Google Cloud Blue (CTAs, active states, links) */
+  --color-11: #6A6A71; /* Subtle icon/placeholder text */
+  --color-12: #B7BFD917; /* Hover tint / pill background */
+  --color-13: #FFFFFF2E; /* Translucent white border */
+  --color-14: #1213178F; /* Medium-emphasis text */
+  --color-15: #0000000B; /* Subtle table row hover */
+  --color-16: #F8F9FC; /* Main application canvas background */
+  --color-17: #101010; /* Deep black */
+  --color-18: #FFFFFFDB; /* Translucent white text */
+  --color-19: #E6EAF0; /* Primary card & table hairline border */
+  --color-20: #E6EAF00F; /* Faint border */
+  --color-21: #00000014; /* Subtle shadow / border */
+  --color-22: #188038; /* Verified MX / Cache Hit emerald green */
+  --color-23: #202024D9; /* Dark toast/tooltip background */
+  --color-24: #CDD4DC; /* Input border default */
+  --color-25: #E1E6EC; /* Secondary surface divider */
+  --color-26: #FFFFFFB8; /* Light muted text */
+  --color-27: #0000001F; /* Input focus ring shadow */
+  --color-28: #0000001A; /* Dropdown border */
+  --color-29: #1A73E838; /* Blue focus border */
+  --color-30: #12131738; /* Dark border */
+  --color-31: #767676; /* Neutral icon stroke */
+  --color-32: #21222633; /* Strong border */
+  --color-33: #FFFFFFD9; /* Glassmorphic sticky header */
+  --color-34: #FFFFFF1F; /* Translucent divider */
+  --color-35: #B7BFD91A; /* Subtle badge background */
+  --color-36: #0000004D; /* Modal backdrop */
+  --color-37: #202124F5; /* Dark overlay */
+  --color-38: #121214; /* Dark surface */
+  --color-39: #212226; /* Charcoal text */
+  --color-40: #B7BFD933; /* Active pill hover */
+  --color-41: #3186FF; /* Bright blue accent icon fill */
+  --color-42: #FFFFFFFA; /* Elevated popover white */
+  --color-43: #1A73E81A; /* Blue tint badge background */
+  --color-44: #1A73E824; /* Blue tint hover background */
+  --color-45: #F8F9FA; /* Secondary panel / table header background */
+  --color-46: #12131714; /* Faint divider */
+  --color-47: #1213171F; /* Card outline */
+  --color-48: #00000012; /* Subtle shadow tint */
+  --color-49: #EFF2F7; /* Code/variable chip background */
+}
+
+/* =====================================================================
+   Tailwind v4 theme. The default palette is wiped (`--color-*: initial`)
+   so no utility can produce a color outside root.css.
+   ===================================================================== */
+@theme inline {
+  --color-*: initial;
+
+  --color-ink: var(--color-1);
+  --color-body: var(--color-2);
+  --color-surface: var(--color-3);
+  --color-white: var(--color-3);
+  --color-console: var(--color-4);
+  --color-strong: var(--color-5);
+  --color-black: var(--color-6);
+  --color-divider: var(--color-7);
+  --color-muted: var(--color-8);
+  --color-line-light: var(--color-9);
+  --color-primary: var(--color-10);
+  --color-placeholder: var(--color-11);
+  --color-hover-tint: var(--color-12);
+  --color-glass-line: var(--color-13);
+  --color-medium: var(--color-14);
+  --color-row-hover: var(--color-15);
+  --color-canvas: var(--color-16);
+  --color-deep: var(--color-17);
+  --color-on-dark: var(--color-18);
+  --color-line: var(--color-19);
+  --color-line-faint: var(--color-20);
+  --color-shadow-line: var(--color-21);
+  --color-success: var(--color-22);
+  --color-toast: var(--color-23);
+  --color-input-line: var(--color-24);
+  --color-divider-2: var(--color-25);
+  --color-on-dark-muted: var(--color-26);
+  --color-focus-shadow: var(--color-27);
+  --color-dropdown-line: var(--color-28);
+  --color-primary-focus: var(--color-29);
+  --color-dark-line: var(--color-30);
+  --color-neutral-icon: var(--color-31);
+  --color-strong-line: var(--color-32);
+  --color-glass: var(--color-33);
+  --color-glass-divider: var(--color-34);
+  --color-badge: var(--color-35);
+  --color-backdrop: var(--color-36);
+  --color-overlay: var(--color-37);
+  --color-dark-surface: var(--color-38);
+  --color-charcoal: var(--color-39);
+  --color-pill-hover: var(--color-40);
+  --color-accent: var(--color-41);
+  --color-popover: var(--color-42);
+  --color-primary-tint: var(--color-43);
+  --color-primary-tint-hover: var(--color-44);
+  --color-panel: var(--color-45);
+  --color-faint-divider: var(--color-46);
+  --color-card-outline: var(--color-47);
+  --color-shadow-tint: var(--color-48);
+  --color-chip: var(--color-49);
+
+  --font-sans: var(--font-dm-sans), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: var(--font-space-grotesk), var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --shadow-card: 0 1px 2px 0 var(--color-48), 0 1px 3px 1px var(--color-9);
+  --shadow-popover: 0 2px 6px 2px var(--color-21), 0 1px 2px 0 var(--color-27);
+  --shadow-focus: 0 0 0 3px var(--color-29);
+  --shadow-modal: 0 8px 28px 0 var(--color-27), 0 2px 6px 0 var(--color-21);
+
+  --animate-fade-in: fade-in 160ms ease-out;
+  --animate-slide-in: slide-in 200ms cubic-bezier(0.2, 0, 0, 1);
+  --animate-pop-in: pop-in 160ms cubic-bezier(0.2, 0, 0, 1);
+
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slide-in {
+    from { transform: translateX(16px); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+  @keyframes pop-in {
+    from { transform: translateY(4px) scale(0.98); opacity: 0; }
+    to { transform: translateY(0) scale(1); opacity: 1; }
+  }
+}
+
+/* =====================================================================
+   Base layer
+   ===================================================================== */
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--color-16);
+    color: var(--color-2);
+    font-family: var(--font-sans);
+  }
+
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-19);
+  }
+
+  ::selection {
+    background-color: var(--color-44);
+    color: var(--color-1);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-11);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-10);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+}
+
+/* =====================================================================
+   Component layer (reusable console primitives)
+   ===================================================================== */
+@layer components {
+  .card {
+    background-color: var(--color-3);
+    border: 1px solid var(--color-19);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px 0 var(--color-48);
+  }
+
+  .input-field {
+    width: 100%;
+    background-color: var(--color-3);
+    border: 1px solid var(--color-24);
+    border-radius: 6px;
+    color: var(--color-1);
+    font-size: 14px;
+    line-height: 20px;
+    padding: 8px 12px;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+
+  .input-field:hover {
+    border-color: var(--color-30);
+  }
+
+  .input-field:focus {
+    outline: none;
+    border-color: var(--color-10);
+    box-shadow: 0 0 0 3px var(--color-29);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    padding: 7px 14px;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+    white-space: nowrap;
+  }
+
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .btn-primary {
+    background-color: var(--color-10);
+    color: var(--color-3);
+    border: 1px solid var(--color-10);
+    box-shadow: 0 1px 2px 0 var(--color-21);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--color-10) 90%, var(--color-6));
+    box-shadow: 0 1px 3px 1px var(--color-21);
+  }
+
+  .btn-secondary {
+    background-color: var(--color-3);
+    color: var(--color-10);
+    border: 1px solid var(--color-24);
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background-color: var(--color-43);
+    border-color: var(--color-29);
+  }
+
+  .btn-ghost {
+    background-color: transparent;
+    color: var(--color-4);
+    border: 1px solid transparent;
+  }
+
+  .btn-ghost:hover:not(:disabled) {
+    background-color: var(--color-12);
+    color: var(--color-1);
+  }
+
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 9999px;
+    color: var(--color-8);
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .icon-btn:hover:not(:disabled) {
+    background-color: var(--color-40);
+    color: var(--color-1);
+  }
+
+  .icon-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .var-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background-color: var(--color-49);
+    color: var(--color-4);
+    border: 1px solid var(--color-25);
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 18px;
+    padding: 1px 6px;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .var-chip:hover {
+    background-color: var(--color-43);
+    border-color: var(--color-29);
+    color: var(--color-10);
+  }
+
+  .label {
+    display: block;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--color-8);
+    margin-bottom: 6px;
+  }
+
+  .tooltip {
+    pointer-events: none;
+    position: absolute;
+    z-index: 60;
+    width: max-content;
+    max-width: 260px;
+    background-color: var(--color-23);
+    color: var(--color-18);
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 17px;
+    padding: 8px 10px;
+    opacity: 0;
+    transform: translateY(2px);
+    transition: opacity 120ms ease, transform 120ms ease;
+  }
+
+  .group:hover > .tooltip,
+  .group:focus-within > .tooltip {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-24) transparent;
+  }
+}
