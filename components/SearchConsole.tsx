@@ -10,9 +10,11 @@ import {
   Search,
   TriangleAlert,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useId, useRef, useState } from 'react';
 import { getBrowserClient } from '@/lib/supabase';
 import type { DiscoveryStep, StepState } from '@/lib/types';
+import VaporizeTextCycle, { Tag } from '@/components/ui/vapour-text-effect';
 
 export interface StepStatus {
   state: StepState;
@@ -31,6 +33,22 @@ export const STEP_ORDER: { key: DiscoveryStep; label: string }[] = [
 
 const QUICK_PICKS = ['Stripe', 'Vercel', 'Linear', 'Supabase', 'Cloudflare', 'Figma', 'Notion', 'Datadog'];
 
+const HERO_TEXTS = [
+  'Give your internship search',
+  'the inbox access it deserves',
+  'Discover every company email',
+];
+const HERO_FONT = {
+  fontFamily: "'Space Grotesk', 'DM Sans', sans-serif",
+  fontSize: '52px',
+  fontWeight: 600,
+};
+const HERO_ANIMATION = {
+  vaporizeDuration: 1.8,
+  fadeInDuration: 0.9,
+  waitDuration: 1.8,
+};
+
 interface Suggestion {
   id: string;
   name: string;
@@ -44,6 +62,9 @@ export function SearchConsole({
   steps,
   error,
   compact,
+  darkHero = false,
+  isLoggedIn = false,
+  focusSignal = 0,
   canAutocomplete = true,
   externalQuery,
 }: {
@@ -52,6 +73,9 @@ export function SearchConsole({
   steps: StepMap | null;
   error: string | null;
   compact: boolean;
+  darkHero?: boolean;
+  isLoggedIn?: boolean;
+  focusSignal?: number;
   canAutocomplete?: boolean;
   externalQuery?: string | null;
 }) {
@@ -62,6 +86,12 @@ export function SearchConsole({
   const inputRef = useRef<HTMLInputElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const listId = useId();
+
+  useEffect(() => {
+    if (focusSignal > 0) {
+      inputRef.current?.focus();
+    }
+  }, [focusSignal]);
 
   useEffect(() => {
     if (externalQuery) {
@@ -116,7 +146,11 @@ export function SearchConsole({
 
   const submit = (value: string) => {
     const v = value.trim();
-    if (v.length < 2 || loading) return;
+    if (loading) return;
+    if (v.length < 2) {
+      inputRef.current?.focus();
+      return;
+    }
     setQuery(v);
     setOpen(false);
     inputRef.current?.blur();
@@ -142,33 +176,73 @@ export function SearchConsole({
   const showDropdown = open && suggestions.length > 0 && query.trim().length > 0;
 
   return (
-    <section className={compact ? 'pt-5' : 'pb-4 pt-12 sm:pt-20'}>
+    <section className={compact ? 'pt-5' : 'pb-4 pt-10 sm:pt-14'}>
       {!compact && (
-        <div className="mx-auto mb-7 max-w-2xl text-center">
-          <span className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-console">
-            <span className="size-1.5 rounded-full bg-success" />
-            Free forever &middot; Crowdsourced &middot; MX-verified
-          </span>
-          <h1 className="font-display text-3xl font-semibold tracking-tight text-ink sm:text-[40px] sm:leading-[48px]">
-            Find the right inbox for your internship pitch
-          </h1>
-          <p className="mx-auto mt-3 max-w-xl text-[15px] leading-6 text-muted">
-            Search any company to surface public careers, campus and HR emails, verified against live DNS
-            records, then launch a personalised Gmail draft in one click.
+        <div className="mx-auto mb-7 max-w-3xl text-center">
+          <Link
+            href={isLoggedIn ? '#company-search-input' : '/signup'}
+            onClick={(e) => {
+              if (isLoggedIn) {
+                e.preventDefault();
+                inputRef.current?.focus();
+              }
+            }}
+            className={`mb-5 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-medium transition-colors ${
+              darkHero
+                ? 'border-glass-divider bg-dark-surface/90 text-on-dark-muted hover:border-glass-line hover:text-surface'
+                : 'border-line bg-surface text-console hover:border-primary-focus hover:text-primary'
+            }`}
+          >
+            <span>Live LinkedIn, Reddit &amp; web email discovery</span>
+            <span className={darkHero ? 'text-surface' : 'text-primary'}>
+              {isLoggedIn ? 'Search now' : 'Get started'} &rarr;
+            </span>
+          </Link>
+          <div className="mx-auto h-16 w-full sm:h-20">
+            <VaporizeTextCycle
+              texts={HERO_TEXTS}
+              font={HERO_FONT}
+              color={darkHero ? 'rgb(255, 255, 255)' : 'rgb(18, 19, 23)'}
+              spread={4}
+              density={6}
+              animation={HERO_ANIMATION}
+              direction="left-to-right"
+              alignment="center"
+              tag={Tag.H1}
+            />
+          </div>
+          <p
+            className={`mx-auto mt-2 max-w-xl text-[15px] leading-6 ${
+              darkHero ? 'text-on-dark-muted' : 'text-muted'
+            }`}
+          >
+            Discover verified internship, careers, and direct contact emails across the internet, then launch a
+            personalised Gmail draft in one click.
           </p>
         </div>
       )}
 
-      <div ref={wrapperRef} className={`relative mx-auto ${compact ? 'max-w-none' : 'max-w-2xl'}`}>
+      <div ref={wrapperRef} className={`relative mx-auto ${compact ? 'max-w-none' : 'max-w-xl'}`}>
         <form
           onSubmit={(e) => {
             e.preventDefault();
             submit(query);
           }}
-          className="group flex items-center gap-2 rounded-lg border border-input-line bg-surface p-1.5 pl-3.5 shadow-card transition-[border-color,box-shadow] focus-within:border-primary focus-within:shadow-focus"
+          className={`group flex items-center gap-2 rounded-xl border p-1.5 pl-4 transition-[border-color,box-shadow] ${
+            darkHero
+              ? 'border-glass-line bg-dark-surface/95 shadow-modal focus-within:border-surface/60'
+              : 'border-input-line bg-surface shadow-card focus-within:border-primary focus-within:shadow-focus'
+          }`}
         >
-          <Search className="size-[18px] shrink-0 text-placeholder group-focus-within:text-primary" />
+          <Search
+            className={`size-[18px] shrink-0 ${
+              darkHero
+                ? 'text-on-dark-muted group-focus-within:text-surface'
+                : 'text-placeholder group-focus-within:text-primary'
+            }`}
+          />
           <input
+            id="company-search-input"
             ref={inputRef}
             value={query}
             onChange={(e) => {
@@ -178,7 +252,9 @@ export function SearchConsole({
             onFocus={() => setOpen(true)}
             onKeyDown={onKeyDown}
             placeholder="Search a company or domain, e.g. Stripe or linear.app"
-            className="h-9 min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none"
+            className={`h-10 min-w-0 flex-1 bg-transparent text-[15px] outline-none ${
+              darkHero ? 'text-surface placeholder:text-on-dark-muted' : 'text-ink'
+            }`}
             role="combobox"
             aria-expanded={showDropdown}
             aria-controls={listId}
@@ -188,12 +264,23 @@ export function SearchConsole({
             spellCheck={false}
             maxLength={80}
           />
-          <kbd className="hidden items-center gap-1 rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[11px] text-muted sm:inline-flex">
-            <CornerDownLeft className="size-3" /> Enter
-          </kbd>
-          <button type="submit" disabled={loading || query.trim().length < 2} className="btn btn-primary h-9">
-            {loading ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowRight className="size-4" />}
-            <span className="hidden sm:inline">{loading ? 'Discovering' : 'Discover'}</span>
+          {!darkHero && (
+            <kbd className="hidden items-center gap-1 rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[11px] text-muted sm:inline-flex">
+              <CornerDownLeft className="size-3" /> Enter
+            </kbd>
+          )}
+          <button
+            type="submit"
+            disabled={loading}
+            className={`btn h-10 px-5 font-semibold ${
+              darkHero
+                ? 'rounded-lg border-0 bg-surface text-ink shadow-card hover:bg-on-dark'
+                : 'btn-primary'
+            }`}
+          >
+            {loading ? <LoaderCircle className="size-4 animate-spin" /> : null}
+            <span>{loading ? 'Discovering' : darkHero ? 'Get started' : 'Discover'}</span>
+            {!loading && !darkHero && <ArrowRight className="size-4" />}
           </button>
         </form>
 
@@ -233,14 +320,18 @@ export function SearchConsole({
 
       {!compact && (
         <div className="mx-auto mt-4 flex max-w-2xl flex-wrap items-center justify-center gap-2">
-          <span className="text-xs text-muted">Popular:</span>
+          <span className={`text-xs ${darkHero ? 'text-on-dark-muted' : 'text-muted'}`}>Popular:</span>
           {QUICK_PICKS.map((name) => (
             <button
               key={name}
               type="button"
               disabled={loading}
               onClick={() => submit(name)}
-              className="rounded-full border border-line bg-surface px-3 py-1 text-[13px] text-console transition-colors hover:border-primary-focus hover:bg-primary-tint hover:text-primary disabled:opacity-50"
+              className={`rounded-full border px-3 py-1 text-[13px] transition-colors disabled:opacity-50 ${
+                darkHero
+                  ? 'border-glass-divider bg-dark-surface/85 text-on-dark-muted hover:border-glass-line hover:text-surface'
+                  : 'border-line bg-surface text-console hover:border-primary-focus hover:bg-primary-tint hover:text-primary'
+              }`}
             >
               {name}
             </button>

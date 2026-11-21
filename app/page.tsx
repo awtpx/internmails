@@ -1,15 +1,16 @@
 'use client';
 
-import { Database, Mail, ShieldCheck } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppliedTracker } from '@/components/AppliedTracker';
 import { EmailResultsTable } from '@/components/EmailResultsTable';
 import { GmailComposer } from '@/components/GmailComposer';
+import { LandingDashboardPreview } from '@/components/LandingDashboardPreview';
 import { Navbar, type DbStats } from '@/components/Navbar';
 import { ProfileModal } from '@/components/ProfileModal';
 import { SearchConsole, type StepMap } from '@/components/SearchConsole';
 import { useToast } from '@/components/Toast';
+import { ParticleBackground } from '@/components/ui/particle-background';
 import { copyToClipboard } from '@/lib/compose';
 import { ensureBrowserClient } from '@/lib/supabase';
 import { EMPTY_PROFILE } from '@/lib/templates';
@@ -46,6 +47,7 @@ export default function HomePage() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [externalQuery, setExternalQuery] = useState<string | null>(null);
+  const [focusSignal, setFocusSignal] = useState(0);
   const resumedQueryRef = useRef<string | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -74,12 +76,37 @@ export default function HomePage() {
   }, [accessToken]);
 
   useEffect(() => {
-    if (!profileHydrated || !user || profile.user_name) return;
-    const fullName = (user.user_metadata as { full_name?: string } | undefined)?.full_name?.trim();
-    if (fullName) {
-      setProfile((prev) => (prev.user_name ? prev : { ...prev, user_name: fullName }));
-    }
-  }, [profileHydrated, user, profile.user_name, setProfile]);
+    if (!profileHydrated || !user) return;
+    const meta = (user.user_metadata ?? {}) as {
+      full_name?: string;
+      role?: string;
+      skills?: string;
+      portfolio_link?: string;
+    };
+    const nextUserName = meta.full_name?.trim() ?? '';
+    const nextRole = meta.role?.trim() ?? '';
+    const nextSkills = meta.skills?.trim() ?? '';
+    const nextPortfolio = meta.portfolio_link?.trim() ?? '';
+    if (!nextUserName && !nextRole && !nextSkills && !nextPortfolio) return;
+
+    setProfile((prev) => {
+      const merged = {
+        user_name: prev.user_name || nextUserName,
+        role: prev.role || nextRole,
+        skills: prev.skills || nextSkills,
+        portfolio_link: prev.portfolio_link || nextPortfolio,
+      };
+      if (
+        merged.user_name === prev.user_name &&
+        merged.role === prev.role &&
+        merged.skills === prev.skills &&
+        merged.portfolio_link === prev.portfolio_link
+      ) {
+        return prev;
+      }
+      return merged;
+    });
+  }, [profileHydrated, user, setProfile]);
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [trackerOpen, setTrackerOpen] = useState(false);
@@ -373,14 +400,25 @@ export default function HomePage() {
     [setTracker],
   );
 
+  const isLandingMode = !result && !loading && !steps;
+
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className={`relative flex min-h-screen flex-col ${isLandingMode ? 'bg-deep' : 'bg-canvas'}`}>
+      {isLandingMode && <ParticleBackground theme="dark" />}
       <Navbar
         stats={stats}
         trackerCount={tracker.length}
         profileComplete={profileComplete}
         user={user}
         authLoading={authLoading}
+        dark={isLandingMode}
+        onLogoClick={() => {
+          abortRef.current?.abort();
+          setLoading(false);
+          setResult(null);
+          setSteps(null);
+          setError(null);
+        }}
         onSignOut={() => {
           void signOut().then(() => notify('Signed out.', 'info'));
         }}
@@ -388,13 +426,16 @@ export default function HomePage() {
         onOpenTracker={() => setTrackerOpen(true)}
       />
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pb-16 sm:px-6">
+      <main className={`relative z-10 mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 ${isLandingMode ? 'pb-0' : 'pb-16'}`}>
         <SearchConsole
           onSearch={handleSearch}
           loading={loading}
           steps={steps}
           error={error}
           compact={Boolean(result)}
+          darkHero={isLandingMode}
+          isLoggedIn={Boolean(user)}
+          focusSignal={focusSignal}
           canAutocomplete={false}
           externalQuery={externalQuery}
         />
@@ -429,25 +470,19 @@ export default function HomePage() {
               />
             </div>
           </div>
-        ) : (
-          <div className="mx-auto mt-12 grid max-w-4xl gap-4 sm:grid-cols-3">
-            <FeatureTile
-              icon={<Database className="size-4 text-success" />}
-              title="Live multi-source search"
-              body="Searches LinkedIn, Reddit, Hacker News, blogs, and company sites live across the internet."
-            />
-            <FeatureTile
-              icon={<ShieldCheck className="size-4 text-primary" />}
-              title="DNS MX verification"
-              body="Every discovered domain is checked against live DNS MX mail servers, filtering out dead or noreply addresses."
-            />
-            <FeatureTile
-              icon={<Mail className="size-4 text-console" />}
-              title="One-click Gmail draft"
-              body="Auto-assigns To: and Bcc:, fills your profile variables, and opens Gmail on desktop or Mail on mobile."
-            />
-          </div>
-        )}
+        ) : isLandingMode ? (
+          <LandingDashboardPreview
+            stats={stats}
+            onFocusSearch={() => {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              setFocusSignal((n) => n + 1);
+            }}
+            onQuickSearch={(company) => {
+              setExternalQuery(company);
+              void handleSearch(company);
+            }}
+          />
+        ) : null}
       </main>
 
       <ProfileModal
@@ -456,7 +491,19 @@ export default function HomePage() {
         profile={profile}
         onSave={(next) => {
           setProfile(next);
-          notify('Profile defaults saved locally.', 'success');
+          if (user) {
+            void ensureBrowserClient().then((client) =>
+              client?.auth.updateUser({
+                data: {
+                  full_name: next.user_name,
+                  role: next.role,
+                  skills: next.skills,
+                  portfolio_link: next.portfolio_link,
+                },
+              }),
+            );
+          }
+          notify(user ? 'Profile defaults saved and synced to your account.' : 'Profile defaults saved locally.', 'success');
         }}
       />
 
@@ -472,18 +519,6 @@ export default function HomePage() {
         }}
         onSearchCompany={(company) => void handleSearch(company)}
       />
-    </div>
-  );
-}
-
-function FeatureTile({ icon, title, body }: { icon: React.ReactNode; title: string; body: string }) {
-  return (
-    <div className="card p-4">
-      <div className="mb-2 flex items-center gap-2">
-        <span className="flex size-7 items-center justify-center rounded-md border border-line bg-panel">{icon}</span>
-        <h3 className="font-display text-sm font-semibold text-ink">{title}</h3>
-      </div>
-      <p className="text-[13px] leading-5 text-muted">{body}</p>
     </div>
   );
 }

@@ -23,23 +23,26 @@ import { useToast } from './Toast';
 
 type Mode = 'login' | 'signup';
 
-function syncNameToLocalProfile(fullName: string) {
-  const clean = fullName.trim();
-  if (!clean || typeof window === 'undefined') return;
+function syncProfileToLocalStorage(incoming: Partial<UserProfile>, overwrite = false) {
+  if (typeof window === 'undefined') return;
   try {
     const key = 'internmail:profile:v1';
     const existing = JSON.parse(window.localStorage.getItem(key) ?? '{}') as Partial<UserProfile>;
-    if (!existing.user_name) {
-      window.localStorage.setItem(
-        key,
-        JSON.stringify({
-          user_name: clean,
-          role: existing.role ?? '',
-          skills: existing.skills ?? '',
-          portfolio_link: existing.portfolio_link ?? '',
-        }),
-      );
-    }
+    const pick = (nextVal?: string, prevVal?: string) => {
+      const n = nextVal?.trim() ?? '';
+      const p = prevVal?.trim() ?? '';
+      if (overwrite && n) return n;
+      return p || n;
+    };
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        user_name: pick(incoming.user_name, existing.user_name),
+        role: pick(incoming.role, existing.role),
+        skills: pick(incoming.skills, existing.skills),
+        portfolio_link: pick(incoming.portfolio_link, existing.portfolio_link),
+      }),
+    );
   } catch {
     // ignore storage errors
   }
@@ -50,6 +53,9 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
   const notify = useToast();
 
   const [fullName, setFullName] = useState('');
+  const [targetRole, setTargetRole] = useState('');
+  const [skills, setSkills] = useState('');
+  const [portfolioLink, setPortfolioLink] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -122,6 +128,18 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
         setError('Enter your full name (at least 2 characters).');
         return;
       }
+      if (targetRole.trim().length < 2) {
+        setError('Enter your target internship role.');
+        return;
+      }
+      if (skills.trim().length < 2) {
+        setError('Enter your key skills & stack.');
+        return;
+      }
+      if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(portfolioLink.trim())) {
+        setError('Enter a valid Portfolio / GitHub / LinkedIn URL starting with https:// or http://.');
+        return;
+      }
       if (password.length < 8) {
         setError('Password must be at least 8 characters.');
         return;
@@ -138,11 +156,17 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
     setSubmitting(true);
     try {
       if (isSignup) {
+        const profileData = {
+          full_name: fullName.trim(),
+          role: targetRole.trim(),
+          skills: skills.trim(),
+          portfolio_link: portfolioLink.trim(),
+        };
         const { data, error: authErr } = await client.auth.signUp({
           email: cleanEmail,
           password,
           options: {
-            data: { full_name: fullName.trim() },
+            data: profileData,
             emailRedirectTo: `${window.location.origin}/login${querySuffix}`,
           },
         });
@@ -150,7 +174,15 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
           setError(authErr.message);
           return;
         }
-        syncNameToLocalProfile(fullName);
+        syncProfileToLocalStorage(
+          {
+            user_name: profileData.full_name,
+            role: profileData.role,
+            skills: profileData.skills,
+            portfolio_link: profileData.portfolio_link,
+          },
+          true,
+        );
         if (data.session) {
           notify('Account created. Welcome to InternMail!', 'success');
           router.push(nextUrl);
@@ -173,8 +205,18 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
           setError(authErr.message);
           return;
         }
-        const metaName = (data.user?.user_metadata as { full_name?: string } | undefined)?.full_name;
-        if (metaName) syncNameToLocalProfile(metaName);
+        const meta = (data.user?.user_metadata ?? {}) as {
+          full_name?: string;
+          role?: string;
+          skills?: string;
+          portfolio_link?: string;
+        };
+        syncProfileToLocalStorage({
+          user_name: meta.full_name,
+          role: meta.role,
+          skills: meta.skills,
+          portfolio_link: meta.portfolio_link,
+        });
         notify('Signed in to InternMail.', 'success');
         router.push(nextUrl);
         router.refresh();
@@ -227,7 +269,7 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
   };
 
   const card = (
-    <div className="w-full max-w-md">
+    <div className={`w-full ${isSignup ? 'max-w-lg' : 'max-w-md'}`}>
       <div className="card overflow-hidden">
         <div className="border-b border-line bg-panel px-6 py-5">
           <div className="flex items-center gap-2.5">
@@ -318,24 +360,90 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
               )}
 
               {isSignup && (
-                <div>
-                  <label htmlFor="auth-name" className="label">
-                    Full Name
-                  </label>
-                  <div className="relative">
-                    <UserRound className="pointer-events-none absolute left-3 top-2.5 size-4 text-placeholder" />
-                    <input
-                      id="auth-name"
-                      type="text"
-                      autoComplete="name"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Alex Chen"
-                      className="input-field pl-9"
-                    />
+                <>
+                  <div className="rounded-lg border border-line bg-panel/60 p-3.5 space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-ink">Outreach Profile Defaults</span>
+                      <span className="text-[11px] text-muted">Auto-fills your Gmail templates</span>
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <label htmlFor="auth-name" className="label mb-0">
+                          Full Name
+                        </label>
+                        <span className="var-chip">{'{{user_name}}'}</span>
+                      </div>
+                      <div className="relative">
+                        <UserRound className="pointer-events-none absolute left-3 top-2.5 size-4 text-placeholder" />
+                        <input
+                          id="auth-name"
+                          type="text"
+                          autoComplete="name"
+                          required
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="e.g. Alex Chen"
+                          className="input-field pl-9"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <label htmlFor="auth-role" className="label mb-0">
+                          Target Internship Role
+                        </label>
+                        <span className="var-chip">{'{{role}}'}</span>
+                      </div>
+                      <input
+                        id="auth-role"
+                        type="text"
+                        required
+                        value={targetRole}
+                        onChange={(e) => setTargetRole(e.target.value)}
+                        placeholder="e.g. Software Engineering"
+                        className="input-field"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <label htmlFor="auth-skills" className="label mb-0">
+                          Key Skills &amp; Stack
+                        </label>
+                        <span className="var-chip">{'{{skills}}'}</span>
+                      </div>
+                      <textarea
+                        id="auth-skills"
+                        rows={2}
+                        required
+                        value={skills}
+                        onChange={(e) => setSkills(e.target.value)}
+                        placeholder="e.g. TypeScript, Next.js, Python, distributed systems and PostgreSQL"
+                        className="input-field resize-y"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <label htmlFor="auth-portfolio" className="label mb-0">
+                          Portfolio / GitHub / LinkedIn URL
+                        </label>
+                        <span className="var-chip">{'{{portfolio_link}}'}</span>
+                      </div>
+                      <input
+                        id="auth-portfolio"
+                        type="url"
+                        required
+                        value={portfolioLink}
+                        onChange={(e) => setPortfolioLink(e.target.value)}
+                        placeholder="https://github.com/yourhandle"
+                        className="input-field"
+                      />
+                    </div>
                   </div>
-                </div>
+                </>
               )}
 
               <div>
