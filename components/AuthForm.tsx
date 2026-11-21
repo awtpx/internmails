@@ -1,0 +1,449 @@
+'use client';
+
+import {
+  ArrowLeft,
+  CircleCheck,
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  Lock,
+  LogIn,
+  Mail,
+  TriangleAlert,
+  UserPlus,
+  UserRound,
+} from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { getBrowserClient, isSupabaseConfigured } from '@/lib/supabase';
+import type { UserProfile } from '@/lib/types';
+import { Logo } from './Logo';
+import { useToast } from './Toast';
+
+type Mode = 'login' | 'signup';
+
+function syncNameToLocalProfile(fullName: string) {
+  const clean = fullName.trim();
+  if (!clean || typeof window === 'undefined') return;
+  try {
+    const key = 'internmail:profile:v1';
+    const existing = JSON.parse(window.localStorage.getItem(key) ?? '{}') as Partial<UserProfile>;
+    if (!existing.user_name) {
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({
+          user_name: clean,
+          role: existing.role ?? '',
+          skills: existing.skills ?? '',
+          portfolio_link: existing.portfolio_link ?? '',
+        }),
+      );
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function AuthForm({ mode }: { mode: Mode }) {
+  const router = useRouter();
+  const notify = useToast();
+
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [needsVerification, setNeedsVerification] = useState(false);
+
+  // Redirect already signed-in users back to the console.
+  useEffect(() => {
+    const client = getBrowserClient();
+    if (!client) return;
+    let mounted = true;
+    void client.auth.getSession().then(({ data }) => {
+      if (mounted && data.session?.user) {
+        router.replace('/');
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [router]);
+
+  const isSignup = mode === 'signup';
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfo(null);
+    setNeedsVerification(false);
+
+    const client = getBrowserClient();
+    if (!client) {
+      setError('Supabase is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env.local.');
+      return;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Enter a valid email address.');
+      return;
+    }
+
+    if (isSignup) {
+      if (fullName.trim().length < 2) {
+        setError('Enter your full name (at least 2 characters).');
+        return;
+      }
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    } else if (!password) {
+      setError('Enter your password.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (isSignup) {
+        const { data, error: authErr } = await client.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: {
+            data: { full_name: fullName.trim() },
+            emailRedirectTo: `${window.location.origin}/login`,
+          },
+        });
+        if (authErr) {
+          setError(authErr.message);
+          return;
+        }
+        syncNameToLocalProfile(fullName);
+        if (data.session) {
+          notify('Account created. Welcome to InternMail!', 'success');
+          router.push('/');
+          router.refresh();
+        } else {
+          setNeedsVerification(true);
+          setInfo(
+            `Account created for ${cleanEmail}. Check your inbox for the verification link, then sign in.`,
+          );
+        }
+      } else {
+        const { data, error: authErr } = await client.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+        if (authErr) {
+          if (/email not confirmed/i.test(authErr.message)) {
+            setNeedsVerification(true);
+          }
+          setError(authErr.message);
+          return;
+        }
+        const metaName = (data.user?.user_metadata as { full_name?: string } | undefined)?.full_name;
+        if (metaName) syncNameToLocalProfile(metaName);
+        notify('Signed in to InternMail.', 'success');
+        router.push('/');
+        router.refresh();
+      }
+    } catch {
+      setError('Network error while contacting authentication service.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResend = async () => {
+    const client = getBrowserClient();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!client || !cleanEmail) return;
+    setResending(true);
+    try {
+      const { error: resendErr } = await client.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+        options: { emailRedirectTo: `${window.location.origin}/login` },
+      });
+      if (resendErr) setError(resendErr.message);
+      else setInfo(`Verification email re-sent to ${cleanEmail}.`);
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setError(null);
+    setInfo(null);
+    const client = getBrowserClient();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!client) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Enter your account email first to receive a password reset link.');
+      return;
+    }
+    setResetting(true);
+    try {
+      const { error: resetErr } = await client.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/login`,
+      });
+      if (resetErr) setError(resetErr.message);
+      else setInfo(`Password reset link sent to ${cleanEmail}.`);
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-canvas">
+      <header className="border-b border-line bg-glass backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between px-4 sm:px-6">
+          <Link href="/" className="flex items-center gap-2.5">
+            <Logo />
+            <span className="font-display text-[17px] font-semibold tracking-tight text-ink">
+              Intern<span className="text-primary">Mail</span>
+            </span>
+            <span className="hidden rounded border border-line bg-panel px-1.5 py-px font-mono text-[10.5px] font-medium uppercase tracking-wider text-muted sm:inline">
+              Console
+            </span>
+          </Link>
+          <Link href="/" className="btn btn-ghost text-xs">
+            <ArrowLeft className="size-3.5" /> Back to Console
+          </Link>
+        </div>
+      </header>
+
+      <main className="flex flex-1 items-center justify-center px-4 py-12">
+        <div className="w-full max-w-md">
+          <div className="card overflow-hidden">
+            <div className="border-b border-line bg-panel px-6 py-5">
+              <div className="flex items-center gap-2.5">
+                <span className="flex size-9 items-center justify-center rounded-lg bg-primary-tint text-primary">
+                  {isSignup ? <UserPlus className="size-4.5" /> : <LogIn className="size-4.5" />}
+                </span>
+                <div>
+                  <h1 className="font-display text-lg font-semibold tracking-tight text-ink">
+                    {isSignup ? 'Create your InternMail account' : 'Sign in to InternMail'}
+                  </h1>
+                  <p className="text-xs text-muted">
+                    {isSignup
+                      ? 'Free forever — sync your name and start sending internship pitches.'
+                      : 'Access the discovery console and your outreach workspace.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4 p-6" noValidate>
+              {!isSupabaseConfigured && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-strong-line bg-panel px-3.5 py-2.5 text-xs text-strong">
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                  <span>
+                    Supabase credentials are missing in <code className="font-mono">.env.local</code>. Add{' '}
+                    <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{' '}
+                    <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> to enable authentication.
+                  </span>
+                </div>
+              )}
+
+              {error && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-lg border border-strong-line bg-panel px-3.5 py-2.5 text-[13px] text-strong"
+                >
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                  <div className="flex-1">
+                    <p>{error}</p>
+                    {needsVerification && (
+                      <button
+                        type="button"
+                        disabled={resending}
+                        onClick={handleResend}
+                        className="mt-1.5 text-xs font-semibold text-primary hover:underline"
+                      >
+                        {resending ? 'Sending...' : 'Resend verification email'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {info && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 rounded-lg border border-success/25 bg-success/10 px-3.5 py-2.5 text-[13px] text-success"
+                >
+                  <CircleCheck className="mt-0.5 size-4 shrink-0" />
+                  <div className="flex-1">
+                    <p>{info}</p>
+                    {needsVerification && (
+                      <button
+                        type="button"
+                        disabled={resending}
+                        onClick={handleResend}
+                        className="mt-1.5 text-xs font-semibold text-primary hover:underline"
+                      >
+                        {resending ? 'Sending...' : 'Resend verification email'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {isSignup && (
+                <div>
+                  <label htmlFor="auth-name" className="label">
+                    Full Name
+                  </label>
+                  <div className="relative">
+                    <UserRound className="pointer-events-none absolute left-3 top-2.5 size-4 text-placeholder" />
+                    <input
+                      id="auth-name"
+                      type="text"
+                      autoComplete="name"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Alex Chen"
+                      className="input-field pl-9"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="auth-email" className="label">
+                  Email Address
+                </label>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3 top-2.5 size-4 text-placeholder" />
+                  <input
+                    id="auth-email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@university.edu"
+                    className="input-field pl-9"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label htmlFor="auth-password" className="label mb-0">
+                    Password
+                  </label>
+                  {!isSignup && (
+                    <button
+                      type="button"
+                      disabled={resetting}
+                      onClick={handleForgotPassword}
+                      className="text-xs font-medium text-primary hover:underline disabled:opacity-50"
+                    >
+                      {resetting ? 'Sending reset link...' : 'Forgot password?'}
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-2.5 size-4 text-placeholder" />
+                  <input
+                    id="auth-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={isSignup ? 'new-password' : 'current-password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={isSignup ? 'At least 8 characters' : 'Enter your password'}
+                    className="input-field pl-9 pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    className="icon-btn absolute right-1.5 top-1 size-7"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {isSignup && (
+                <div>
+                  <label htmlFor="auth-confirm" className="label">
+                    Confirm Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="pointer-events-none absolute left-3 top-2.5 size-4 text-placeholder" />
+                    <input
+                      id="auth-confirm"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter your password"
+                      className="input-field pl-9"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting || !isSupabaseConfigured}
+                className="btn btn-primary w-full py-2.5"
+              >
+                {submitting ? (
+                  <LoaderCircle className="size-4 animate-spin" />
+                ) : isSignup ? (
+                  <UserPlus className="size-4" />
+                ) : (
+                  <LogIn className="size-4" />
+                )}
+                {submitting
+                  ? isSignup
+                    ? 'Creating account...'
+                    : 'Signing in...'
+                  : isSignup
+                    ? 'Create Account'
+                    : 'Sign In'}
+              </button>
+            </form>
+
+            <div className="border-t border-line bg-panel px-6 py-3.5 text-center text-xs text-muted">
+              {isSignup ? (
+                <>
+                  Already have an account?{' '}
+                  <Link href="/login" className="font-semibold text-primary hover:underline">
+                    Sign in
+                  </Link>
+                </>
+              ) : (
+                <>
+                  New to InternMail?{' '}
+                  <Link href="/signup" className="font-semibold text-primary hover:underline">
+                    Create a free account
+                  </Link>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

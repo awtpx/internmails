@@ -21,6 +21,7 @@ import type {
   VoteResponse,
   VoteType,
 } from '@/lib/types';
+import { useAuth } from '@/lib/use-auth';
 import { useLocalStorage } from '@/lib/use-local-storage';
 
 function freshSteps(): StepMap {
@@ -45,9 +46,18 @@ export default function HomePage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [votingId, setVotingId] = useState<string | null>(null);
 
-  const [profile, setProfile] = useLocalStorage<UserProfile>('internmail:profile:v1', EMPTY_PROFILE);
+  const { user, loading: authLoading, signOut } = useAuth();
+  const [profile, setProfile, profileHydrated] = useLocalStorage<UserProfile>('internmail:profile:v1', EMPTY_PROFILE);
   const [tracker, setTracker] = useLocalStorage<TrackerEntry[]>('internmail:tracker:v1', []);
   const [myVotes, setMyVotes] = useLocalStorage<Record<string, VoteType[]>>('internmail:votes:v1', {});
+
+  useEffect(() => {
+    if (!profileHydrated || !user || profile.user_name) return;
+    const fullName = (user.user_metadata as { full_name?: string } | undefined)?.full_name?.trim();
+    if (fullName) {
+      setProfile((prev) => (prev.user_name ? prev : { ...prev, user_name: fullName }));
+    }
+  }, [profileHydrated, user, profile.user_name, setProfile]);
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [trackerOpen, setTrackerOpen] = useState(false);
@@ -67,10 +77,21 @@ export default function HomePage() {
     void refreshStats(false);
   }, [refreshStats]);
 
-  // Auto-select all discovered emails so they populate the To: field immediately.
-  const applyResult = useCallback((data: SearchResult) => {
+  // Auto-select all discovered emails on fresh search; on live-refresh update,
+  // preserve current toggles and auto-select any newly discovered emails.
+  const applyResult = useCallback((data: SearchResult, mergeSelection = false, previousIds?: Set<string>) => {
     setResult(data);
-    setSelectedIds(new Set(data.emails.map((e) => e.id)));
+    if (!mergeSelection || !previousIds) {
+      setSelectedIds(new Set(data.emails.map((e) => e.id)));
+      return;
+    }
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const e of data.emails) {
+        if (!previousIds.has(e.id)) next.add(e.id);
+      }
+      return next;
+    });
   }, []);
 
   const handleSearch = useCallback(
@@ -112,6 +133,7 @@ export default function HomePage() {
         const decoder = new TextDecoder();
         let buffer = '';
         let receivedOutcome = false;
+        let partialEmailIds: Set<string> | undefined;
 
         const processLine = (line: string) => {
           const trimmed = line.trim();
@@ -128,9 +150,20 @@ export default function HomePage() {
             );
           } else if (ev.type === 'result') {
             receivedOutcome = true;
-            applyResult(ev.data);
-            if (ev.data.source === 'live_discovery' && ev.data.persisted) {
-              void refreshStats(true);
+            if (ev.partial) {
+              partialEmailIds = new Set(ev.data.emails.map((e) => e.id));
+              applyResult(ev.data, false);
+            } else {
+              applyResult(ev.data, Boolean(partialEmailIds), partialEmailIds);
+              if ((ev.data.newEmailsCount ?? 0) > 0) {
+                notify(
+                  `Found +${ev.data.newEmailsCount} new email${ev.data.newEmailsCount === 1 ? '' : 's'} and updated the database!`,
+                  'success',
+                );
+              }
+              if (ev.data.persisted) {
+                void refreshStats(true);
+              }
             }
           } else if (ev.type === 'error') {
             receivedOutcome = true;
@@ -158,7 +191,7 @@ export default function HomePage() {
         setLoading(false);
       }
     },
-    [applyResult, refreshStats],
+    [applyResult, refreshStats, notify],
   );
 
   const handleToggle = useCallback((id: string) => {
@@ -171,9 +204,18 @@ export default function HomePage() {
   }, []);
 
   const handleToggleAll = useCallback(
-    (checked: boolean) => {
+    (checked: boolean, ids?: string[], replace = false) => {
       if (!result) return;
-      setSelectedIds(checked ? new Set(result.emails.map((e) => e.id)) : new Set());
+      const targetIds = ids ?? result.emails.map((e) => e.id);
+      setSelectedIds((prev) => {
+        if (replace) return checked ? new Set(targetIds) : new Set();
+        const next = new Set(prev);
+        for (const id of targetIds) {
+          if (checked) next.add(id);
+          else next.delete(id);
+        }
+        return next;
+      });
     },
     [result],
   );
@@ -286,6 +328,11 @@ export default function HomePage() {
         stats={stats}
         trackerCount={tracker.length}
         profileComplete={profileComplete}
+        user={user}
+        authLoading={authLoading}
+        onSignOut={() => {
+          void signOut().then(() => notify('Signed out.', 'info'));
+        }}
         onOpenProfile={() => setProfileOpen(true)}
         onOpenTracker={() => setTrackerOpen(true)}
       />
@@ -319,8 +366,8 @@ export default function HomePage() {
                 domain={result.company.domain}
                 selectedEmails={selectedEmails}
                 totalCompanyEmails={result.emails.length}
-                onSelectAllEmails={() => handleToggleAll(true)}
-                onClearEmails={() => handleToggleAll(false)}
+                onSelectAllEmails={() => handleToggleAll(true, undefined, true)}
+                onClearEmails={() => handleToggleAll(false, undefined, true)}
                 onUnselectEmail={handleToggle}
                 profile={profile}
                 onOpenProfile={() => setProfileOpen(true)}

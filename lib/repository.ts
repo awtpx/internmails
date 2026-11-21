@@ -113,7 +113,7 @@ export async function persistDiscovery(
     .eq('company_id', company.id)
     .eq('is_active', true)
     .order('priority_score', { ascending: false })
-    .limit(50);
+    .limit(200);
   if (readError) throw new Error(`Email read-back failed: ${readError.message}`);
 
   return { company, emails: sortEmails((emails ?? []).map(toEmailRecord)) };

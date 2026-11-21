@@ -74,8 +74,11 @@ export async function POST(req: NextRequest) {
         }
       };
       try {
-        const outcome = await runSearch(parsed.value, ip, (step, state, detail) =>
-          send({ type: 'step', step, state, detail }),
+        const outcome = await runSearch(
+          parsed.value,
+          ip,
+          (step, state, detail) => send({ type: 'step', step, state, detail }),
+          (data) => send({ type: 'result', data, partial: true }),
         );
         if (outcome.ok) send({ type: 'result', data: outcome.data });
         else send({ type: 'error', status: outcome.status, message: outcome.message, retryAfter: outcome.retryAfter });

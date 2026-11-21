@@ -33,6 +33,8 @@ export interface SearchResult {
   /** True when results live in Supabase (ids are real and votable). */
   persisted: boolean;
   durationMs: number;
+  /** Number of brand-new emails added during a live refresh of an existing company. */
+  newEmailsCount?: number;
   notice?: string;
 }
 
@@ -41,7 +43,7 @@ export type StepState = 'pending' | 'active' | 'done' | 'skipped';
 
 export type StreamEvent =
   | { type: 'step'; step: DiscoveryStep; state: Exclude<StepState, 'pending'>; detail?: string }
-  | { type: 'result'; data: SearchResult }
+  | { type: 'result'; data: SearchResult; partial?: boolean }
   | { type: 'error'; status: number; message: string; retryAfter?: number };
 
 export type VoteType = 'upvote' | 'bounce';

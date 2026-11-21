@@ -7,34 +7,25 @@ import { getAdminClient, getServerAnonClient } from './supabase';
 import type { DiscoveryStep, EmailRecord, SearchResult, StepState } from './types';
 
 export type Emit = (step: DiscoveryStep, state: Exclude<StepState, 'pending'>, detail?: string) => void;
+export type EmitPartial = (data: SearchResult) => void;
 
 export type SearchOutcome =
   | { ok: true; data: SearchResult }
   | { ok: false; status: number; message: string; retryAfter?: number };
-
-const CACHE_TTL_MS = (Number.parseInt(process.env.CACHE_TTL_DAYS ?? '', 10) || 30) * 24 * 60 * 60_000;
-const EMPTY_CACHE_TTL_MS = 10 * 60_000;
-
-function isFresh(lastScrapedAt: string | null, emailCount: number): boolean {
-  if (!lastScrapedAt) return false;
-  const t = Date.parse(lastScrapedAt);
-  const ttl = emailCount > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS;
-  return Number.isFinite(t) && Date.now() - t < ttl;
-}
 
 // Concurrent searches for the same company share one in-flight scrape.
 const inflightStore = globalThis as unknown as { __internmailInflight?: Map<string, Promise<DiscoveryOutcome>> };
 const inflight = inflightStore.__internmailInflight ?? new Map<string, Promise<DiscoveryOutcome>>();
 inflightStore.__internmailInflight = inflight;
 
-function discoverOnce(q: ParsedCompanyQuery, emit: Emit): Promise<DiscoveryOutcome> {
-  const key = q.domainHint ?? q.normalized;
+function discoverOnce(q: ParsedCompanyQuery, emit: Emit, knownDomain: string | null): Promise<DiscoveryOutcome> {
+  const key = q.domainHint ?? knownDomain ?? q.normalized;
   const existing = inflight.get(key);
   if (existing) {
     emit('search', 'active', 'Joining an identical search already in progress');
     return existing;
   }
-  const promise = discoverCompany(q, emit).finally(() => inflight.delete(key));
+  const promise = discoverCompany(q, emit, knownDomain).finally(() => inflight.delete(key));
   inflight.set(key, promise);
   return promise;
 }
@@ -54,8 +45,32 @@ function ephemeralEmails(outcome: DiscoveryOutcome): EmailRecord[] {
   );
 }
 
-/** Cache-first waterfall: Supabase cache -> free web discovery -> MX validation -> persistence. */
-export async function runSearch(q: ParsedCompanyQuery, ip: string, emit: Emit): Promise<SearchOutcome> {
+function mergeWithCached(cached: EmailRecord[], fresh: EmailRecord[]): EmailRecord[] {
+  const seen = new Set(cached.map((e) => e.email));
+  const merged = [...cached];
+  for (const e of fresh) {
+    if (!seen.has(e.email)) {
+      seen.add(e.email);
+      merged.push(e);
+    }
+  }
+  return sortEmails(merged);
+}
+
+/**
+ * Stale-while-revalidate discovery pipeline:
+ * 1. Always checks Supabase cache first; if present, immediately streams cached
+ *    records to the UI so the user sees them in <100ms.
+ * 2. Always proceeds to live web discovery (unless rate-limited) to find any
+ *    brand-new emails on the internet, upserts them into Supabase, and streams
+ *    the merged final result.
+ */
+export async function runSearch(
+  q: ParsedCompanyQuery,
+  ip: string,
+  emit: Emit,
+  onPartialResult: EmitPartial = () => {},
+): Promise<SearchOutcome> {
   const started = Date.now();
   const admin = getAdminClient();
   const reader = admin ?? getServerAnonClient();
@@ -73,42 +88,36 @@ export async function runSearch(q: ParsedCompanyQuery, ip: string, emit: Emit): 
     }
   }
 
-  if (cached && isFresh(cached.company.last_scraped_at, cached.emails.length)) {
-    emit('cache', 'done', `Cache hit - ${cached.emails.length} verified email${cached.emails.length === 1 ? '' : 's'}`);
-    for (const s of ['search', 'scrape', 'mx', 'persist'] as const) emit(s, 'skipped');
-    return {
-      ok: true,
-      data: {
-        company: cached.company,
-        emails: cached.emails,
-        source: 'database_cache',
-        engine: 'cache',
-        persisted: true,
-        durationMs: Date.now() - started,
-      },
-    };
+  if (cached) {
+    emit(
+      'cache',
+      'done',
+      `Loaded ${cached.emails.length} cached email${cached.emails.length === 1 ? '' : 's'} — scanning web for updates`,
+    );
+    onPartialResult({
+      company: cached.company,
+      emails: cached.emails,
+      source: 'database_cache',
+      engine: 'cache',
+      persisted: true,
+      durationMs: Date.now() - started,
+      notice: 'Showing cached records while checking the internet for newly added emails...',
+    });
+  } else {
+    emit(
+      'cache',
+      'done',
+      !reader ? 'Supabase not configured - skipping cache' : cacheError ? 'Cache unavailable' : 'Cache miss',
+    );
   }
 
-  emit(
-    'cache',
-    'done',
-    !reader
-      ? 'Supabase not configured - skipping cache'
-      : cacheError
-        ? 'Cache unavailable'
-        : cached
-          ? cached.emails.length === 0
-            ? 'Previous scan had 0 emails - re-crawling wider web'
-            : 'Cache stale (> 30 days) - refreshing'
-          : 'Cache miss',
-  );
-
-  // ---- Rate limit only applies to live scrapes -----------------------------------
+  // ---- Rate limit only applies to live web scrapes -------------------------------
   const limit = limiters.liveScrape.consume(ip);
   if (!limit.allowed) {
     if (cached) {
-      // Serve stale data rather than failing.
-      for (const s of ['search', 'scrape', 'mx', 'persist'] as const) emit(s, 'skipped');
+      for (const s of ['search', 'scrape', 'mx', 'persist'] as const) {
+        emit(s, 'skipped', 'Rate limit reached - using cache');
+      }
       return {
         ok: true,
         data: {
@@ -118,48 +127,66 @@ export async function runSearch(q: ParsedCompanyQuery, ip: string, emit: Emit): 
           engine: 'cache',
           persisted: true,
           durationMs: Date.now() - started,
-          notice: 'Live refresh limit reached - showing the most recent cached results.',
+          notice: 'Live refresh limit reached — showing all cached records.',
         },
       };
     }
     return {
       ok: false,
       status: 429,
-      message: `Live discovery limit reached (${limit.limit} new companies per ${Math.round(
-        (Number.parseInt(process.env.LIVE_SCRAPE_WINDOW_MINUTES ?? '', 10) || 10),
-      )} minutes). Cached companies remain unlimited. Try again in ${limit.retryAfter}s.`,
+      message: `Live discovery limit reached (${limit.limit} searches per ${
+        Number.parseInt(process.env.LIVE_SCRAPE_WINDOW_MINUTES ?? '', 10) || 10
+      } minutes). Try again in ${limit.retryAfter}s.`,
       retryAfter: limit.retryAfter,
     };
   }
 
-  // ---- Steps 2-3: free web discovery + extraction + MX ---------------------------
-  const outcome = await discoverOnce(q, emit);
+  // ---- Steps 2-3: live web discovery + extraction + MX ---------------------------
+  const knownDomain = cached?.company.domain ?? null;
+  const outcome = await discoverOnce(q, emit, knownDomain);
+  const existingEmailSet = new Set((cached?.emails ?? []).map((e) => e.email));
 
-  // ---- Step 4: crowdsourced persistence -------------------------------------------
+  // ---- Step 4: crowdsourced persistence ------------------------------------------
   emit('persist', 'active');
   const name = cached?.company.name ?? q.display;
   const hasSignal = Boolean(outcome.domain) && (outcome.emails.length > 0 || Boolean(outcome.careersUrl));
 
-  if (admin && hasSignal) {
+  if (admin && (hasSignal || cached)) {
     try {
       const saved = await persistDiscovery(admin, {
         name,
         normalized: q.normalized,
-        domain: outcome.domain,
-        careersUrl: outcome.careersUrl,
+        domain: outcome.domain ?? knownDomain,
+        careersUrl: outcome.careersUrl ?? cached?.company.careers_url ?? null,
         emails: outcome.emails,
         existing: cached?.company ?? null,
       });
-      emit('persist', 'done', 'Saved to the shared cache for every future user');
+      const newEmailsCount = saved.emails.filter((e) => !existingEmailSet.has(e.email)).length;
+      emit(
+        'persist',
+        'done',
+        cached
+          ? newEmailsCount > 0
+            ? `Added +${newEmailsCount} new email${newEmailsCount === 1 ? '' : 's'} to cache`
+            : 'Cache verified up to date'
+          : 'Saved to the shared cache for every future user',
+      );
       return {
         ok: true,
         data: {
           company: saved.company,
           emails: saved.emails,
-          source: 'live_discovery',
+          source: !cached || newEmailsCount > 0 ? 'live_discovery' : 'database_cache',
           engine: outcome.engine,
           persisted: true,
           durationMs: Date.now() - started,
+          newEmailsCount: cached ? newEmailsCount : undefined,
+          notice:
+            cached && newEmailsCount > 0
+              ? `Found +${newEmailsCount} new email${newEmailsCount === 1 ? '' : 's'} on the web and updated the database.`
+              : cached
+                ? 'Live web check complete — all cached records are up to date.'
+                : undefined,
         },
       };
     } catch (err) {
@@ -174,6 +201,10 @@ export async function runSearch(q: ParsedCompanyQuery, ip: string, emit: Emit): 
     );
   }
 
+  const freshEphemeral = ephemeralEmails(outcome);
+  const merged = cached ? mergeWithCached(cached.emails, freshEphemeral) : freshEphemeral;
+  const newEmailsCount = cached ? merged.filter((e) => !existingEmailSet.has(e.email)).length : undefined;
+
   return {
     ok: true,
     data: {
@@ -185,14 +216,15 @@ export async function runSearch(q: ParsedCompanyQuery, ip: string, emit: Emit): 
         careers_url: outcome.careersUrl ?? cached?.company.careers_url ?? null,
         last_scraped_at: new Date().toISOString(),
       },
-      emails: outcome.emails.length ? ephemeralEmails(outcome) : (cached?.emails ?? []),
-      source: 'live_discovery',
+      emails: merged,
+      source: !cached || (newEmailsCount ?? 0) > 0 ? 'live_discovery' : 'database_cache',
       engine: outcome.engine,
-      persisted: !outcome.emails.length && Boolean(cached?.emails.length),
+      persisted: Boolean(cached) && freshEphemeral.length === 0,
       durationMs: Date.now() - started,
+      newEmailsCount,
       notice: !admin
         ? 'Add SUPABASE_SERVICE_ROLE_KEY to .env.local to cache discoveries for all users.'
-        : !outcome.domain
+        : !outcome.domain && !cached?.company.domain
           ? 'Could not confidently identify this company\'s website. Try searching by domain, e.g. "acme.com".'
           : undefined,
     },
