@@ -40,9 +40,9 @@ export interface DiscoveryOutcome {
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const PAGE_TIMEOUT_MS = 3800;
-const SEARCH_TIMEOUT_MS = 5500;
-const MX_TIMEOUT_MS = 3000;
+const PAGE_TIMEOUT_MS = 3000;
+const SEARCH_TIMEOUT_MS = 4000;
+const MX_TIMEOUT_MS = 2500;
 const MAX_BODY_BYTES = 1_500_000;
 const MAX_EMAILS = 150;
 const MAX_EXTERNAL_PAGES = 20;
@@ -843,8 +843,7 @@ export async function discoverCompany(
         `https://${domain}/blog`,
       ]
     : [];
-  const sitemapUrls = domain ? await discoverSitemapUrls(domain) : [];
-  const targetPairs = [...new Set([...externalTargets, ...companyPages, ...sitemapUrls])].map((orig) => ({
+  const targetPairs = [...new Set([...externalTargets, ...companyPages])].map((orig) => ({
     orig,
     crawl: toCrawlableUrl(orig),
   }));
@@ -855,9 +854,12 @@ export async function discoverCompany(
     if (score > 0) careersCandidates.push({ url: hit.url, score });
   }
 
-  const pages = await Promise.all(targetPairs.map((t) => fetchText(t.crawl)));
+  const [pages, sitemapUrls] = await Promise.all([
+    Promise.all(targetPairs.map((t) => fetchText(t.crawl))),
+    domain ? discoverSitemapUrls(domain) : Promise.resolve([] as string[]),
+  ]);
   let pagesScanned = 0;
-  const followUpLinks = new Set<string>();
+  const followUpLinks = new Set<string>(sitemapUrls.filter((u) => !targetPairs.some((t) => t.orig === u)));
 
   pages.forEach((page, i) => {
     if (!page || page.status >= 400 || !page.body) return;

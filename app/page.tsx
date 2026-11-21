@@ -11,7 +11,7 @@ import { ProfileModal } from '@/components/ProfileModal';
 import { SearchConsole, type StepMap } from '@/components/SearchConsole';
 import { useToast } from '@/components/Toast';
 import { copyToClipboard } from '@/lib/compose';
-import { getBrowserClient } from '@/lib/supabase';
+import { ensureBrowserClient } from '@/lib/supabase';
 import { EMPTY_PROFILE } from '@/lib/templates';
 import type {
   EmailRecord,
@@ -67,7 +67,7 @@ export default function HomePage() {
   }, [authLoading, user]);
 
   const getFreshToken = useCallback(async () => {
-    const client = getBrowserClient();
+    const client = await ensureBrowserClient();
     if (!client) return accessToken;
     const { data } = await client.auth.getSession();
     return data.session?.access_token ?? accessToken;

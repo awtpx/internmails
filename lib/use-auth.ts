@@ -2,7 +2,7 @@
 
 import type { User } from '@supabase/supabase-js';
 import { useCallback, useEffect, useState } from 'react';
-import { getBrowserClient } from './supabase';
+import { ensureBrowserClient, getBrowserClient } from './supabase';
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
@@ -10,35 +10,40 @@ export function useAuth() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const client = getBrowserClient();
-    if (!client) {
-      setLoading(false);
-      return;
-    }
-
     let active = true;
-    void client.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setUser(data.session?.user ?? null);
-      setAccessToken(data.session?.access_token ?? null);
-      setLoading(false);
-    });
+    let unsubscribe: (() => void) | undefined;
 
-    const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+    void ensureBrowserClient().then((client) => {
       if (!active) return;
-      setUser(session?.user ?? null);
-      setAccessToken(session?.access_token ?? null);
-      setLoading(false);
+      if (!client) {
+        setLoading(false);
+        return;
+      }
+
+      void client.auth.getSession().then(({ data }) => {
+        if (!active) return;
+        setUser(data.session?.user ?? null);
+        setAccessToken(data.session?.access_token ?? null);
+        setLoading(false);
+      });
+
+      const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+        if (!active) return;
+        setUser(session?.user ?? null);
+        setAccessToken(session?.access_token ?? null);
+        setLoading(false);
+      });
+      unsubscribe = () => sub.subscription.unsubscribe();
     });
 
     return () => {
       active = false;
-      sub.subscription.unsubscribe();
+      unsubscribe?.();
     };
   }, []);
 
   const signOut = useCallback(async () => {
-    const client = getBrowserClient();
+    const client = getBrowserClient() ?? (await ensureBrowserClient());
     if (!client) return;
     await client.auth.signOut();
   }, []);

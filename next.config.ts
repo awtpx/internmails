@@ -1,9 +1,8 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  // `standalone` produces a minimal self-contained server for Docker / Coolify.
-  // Vercel ignores this setting and deploys normally.
-  output: 'standalone',
+  // Enable `standalone` only for Docker / Coolify builds; Vercel uses its native Next.js output.
+  ...(process.env.DOCKER_BUILD === '1' ? { output: 'standalone' as const } : {}),
   poweredByHeader: false,
   reactStrictMode: true,
   // cheerio is required at runtime by the Node.js route handlers instead of being bundled.

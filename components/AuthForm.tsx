@@ -16,7 +16,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { getBrowserClient, isSupabaseConfigured } from '@/lib/supabase';
+import { ensureBrowserClient, isSupabaseConfigured } from '@/lib/supabase';
 import type { UserProfile } from '@/lib/types';
 import { Logo } from './Logo';
 import { useToast } from './Toast';
@@ -62,6 +62,8 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
   const [info, setInfo] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
   const [pendingQuery, setPendingQuery] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(isSupabaseConfigured);
+  const [checkingConfig, setCheckingConfig] = useState(!isSupabaseConfigured);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -72,17 +74,21 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
   const nextUrl = pendingQuery ? `/?q=${encodeURIComponent(pendingQuery)}` : '/';
   const querySuffix = pendingQuery ? `?q=${encodeURIComponent(pendingQuery)}` : '';
 
-  // Redirect already signed-in users back to the console when on /login or /signup.
+  // Initialize Supabase client (supporting runtime Vercel env vars via /api/config)
+  // and redirect already signed-in users back to the console.
   useEffect(() => {
-    if (embedded) return;
-    const client = getBrowserClient();
-    if (!client) return;
     let mounted = true;
-    void client.auth.getSession().then(({ data }) => {
-      if (mounted && data.session?.user) {
-        const q = new URLSearchParams(window.location.search).get('q')?.trim();
-        router.replace(q ? `/?q=${encodeURIComponent(q)}` : '/');
-      }
+    void ensureBrowserClient().then((client) => {
+      if (!mounted) return;
+      setAuthReady(Boolean(client));
+      setCheckingConfig(false);
+      if (!client || embedded) return;
+      void client.auth.getSession().then(({ data }) => {
+        if (mounted && data.session?.user) {
+          const q = new URLSearchParams(window.location.search).get('q')?.trim();
+          router.replace(q ? `/?q=${encodeURIComponent(q)}` : '/');
+        }
+      });
     });
     return () => {
       mounted = false;
@@ -97,9 +103,11 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
     setInfo(null);
     setNeedsVerification(false);
 
-    const client = getBrowserClient();
+    const client = await ensureBrowserClient();
     if (!client) {
-      setError('Supabase is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env.local.');
+      setError(
+        'Supabase credentials are not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel Project Settings → Environment Variables (or .env.local locally) and redeploy.',
+      );
       return;
     }
 
@@ -179,7 +187,7 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
   };
 
   const handleResend = async () => {
-    const client = getBrowserClient();
+    const client = await ensureBrowserClient();
     const cleanEmail = email.trim().toLowerCase();
     if (!client || !cleanEmail) return;
     setResending(true);
@@ -187,7 +195,7 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
       const { error: resendErr } = await client.auth.resend({
         type: 'signup',
         email: cleanEmail,
-        options: { emailRedirectTo: `${window.location.origin}/login` },
+        options: { emailRedirectTo: `${window.location.origin}/login${querySuffix}` },
       });
       if (resendErr) setError(resendErr.message);
       else setInfo(`Verification email re-sent to ${cleanEmail}.`);
@@ -199,7 +207,7 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
   const handleForgotPassword = async () => {
     setError(null);
     setInfo(null);
-    const client = getBrowserClient();
+    const client = await ensureBrowserClient();
     const cleanEmail = email.trim().toLowerCase();
     if (!client) return;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -252,13 +260,15 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
                 </div>
               )}
 
-              {!isSupabaseConfigured && (
+              {!checkingConfig && !authReady && (
                 <div className="flex items-start gap-2.5 rounded-lg border border-strong-line bg-panel px-3.5 py-2.5 text-xs text-strong">
                   <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                   <span>
-                    Supabase credentials are missing in <code className="font-mono">.env.local</code>. Add{' '}
+                    Supabase credentials are not configured. Add{' '}
                     <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{' '}
-                    <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> to enable authentication.
+                    <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> in{' '}
+                    <strong>Vercel Project Settings &rarr; Environment Variables</strong> (or{' '}
+                    <code className="font-mono">.env.local</code> locally) and redeploy.
                   </span>
                 </div>
               )}
@@ -409,7 +419,7 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
 
               <button
                 type="submit"
-                disabled={submitting || !isSupabaseConfigured}
+                disabled={submitting || checkingConfig || !authReady}
                 className="btn btn-primary w-full py-2.5"
               >
                 {submitting ? (
