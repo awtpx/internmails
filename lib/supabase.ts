@@ -42,6 +42,15 @@ export function getBrowserClient(): TypedSupabaseClient | null {
   return browserClient;
 }
 
+export const CANONICAL_SITE_URL = 'https://internmail.awtpx.in';
+
+let runtimeSiteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? '').trim().replace(/\/+$/, '');
+
+/** Returns the canonical origin used for Supabase Auth email redirects. */
+export function getAuthSiteUrl(): string {
+  return runtimeSiteUrl || CANONICAL_SITE_URL;
+}
+
 /**
  * Async browser client that falls back to `/api/config` if `NEXT_PUBLIC_*`
  * env vars were added on Vercel after the initial build or under non-prefixed names.
@@ -55,7 +64,13 @@ export async function ensureBrowserClient(): Promise<TypedSupabaseClient | null>
     runtimeInitPromise = fetch('/api/config', { cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) return null;
-        const json = (await res.json()) as { configured?: boolean; url?: string; anonKey?: string };
+        const json = (await res.json()) as {
+          configured?: boolean;
+          url?: string;
+          anonKey?: string;
+          siteUrl?: string;
+        };
+        if (json.siteUrl) runtimeSiteUrl = json.siteUrl.trim().replace(/\/+$/, '');
         if (json.configured && json.url && json.anonKey && looksConfigured(json.url, json.anonKey)) {
           browserClient = createBrowserSupabase(cleanSupabaseUrl(json.url), json.anonKey);
           return browserClient;

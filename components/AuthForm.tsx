@@ -16,7 +16,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ensureBrowserClient, isSupabaseConfigured } from '@/lib/supabase';
+import { ensureBrowserClient, getAuthSiteUrl, isSupabaseConfigured } from '@/lib/supabase';
 import type { UserProfile } from '@/lib/types';
 import { Logo } from './Logo';
 import { useToast } from './Toast';
@@ -67,6 +67,7 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
+  const [recoveryMode, setRecoveryMode] = useState(false);
   const [pendingQuery, setPendingQuery] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(isSupabaseConfigured);
   const [checkingConfig, setCheckingConfig] = useState(!isSupabaseConfigured);
@@ -81,25 +82,66 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
   const querySuffix = pendingQuery ? `?q=${encodeURIComponent(pendingQuery)}` : '';
 
   // Initialize Supabase client (supporting runtime Vercel env vars via /api/config)
-  // and redirect already signed-in users back to the console.
+  // and handle email-link redirects (SIGNED_IN / PASSWORD_RECOVERY).
   useEffect(() => {
     let mounted = true;
+    let unsubscribe: (() => void) | undefined;
+
     void ensureBrowserClient().then((client) => {
       if (!mounted) return;
       setAuthReady(Boolean(client));
       setCheckingConfig(false);
       if (!client || embedded) return;
+
+      // Support Supabase email links using ?token_hash=...&type=signup|recovery|email
+      const searchParams = new URLSearchParams(window.location.search);
+      const tokenHash = searchParams.get('token_hash');
+      const otpType = searchParams.get('type') as 'signup' | 'recovery' | 'email' | 'invite' | null;
+      if (tokenHash && otpType) {
+        void client.auth.verifyOtp({ token_hash: tokenHash, type: otpType }).then(({ error: otpErr }) => {
+          if (!mounted) return;
+          if (otpErr) {
+            setError(otpErr.message);
+            return;
+          }
+          if (otpType === 'recovery') {
+            setRecoveryMode(true);
+            setInfo('Email verified. Enter a new password for your account.');
+          } else {
+            notify('Email verified! Welcome to InternMail.', 'success');
+            const q = searchParams.get('q')?.trim();
+            router.replace(q ? `/?q=${encodeURIComponent(q)}` : '/');
+          }
+        });
+      }
+
       void client.auth.getSession().then(({ data }) => {
-        if (mounted && data.session?.user) {
+        if (mounted && data.session?.user && !window.location.hash.includes('type=recovery')) {
           const q = new URLSearchParams(window.location.search).get('q')?.trim();
           router.replace(q ? `/?q=${encodeURIComponent(q)}` : '/');
         }
       });
+
+      const { data: sub } = client.auth.onAuthStateChange((event, session) => {
+        if (!mounted) return;
+        if (event === 'PASSWORD_RECOVERY') {
+          setRecoveryMode(true);
+          setInfo('Enter a new password for your account.');
+          setError(null);
+          return;
+        }
+        if (event === 'SIGNED_IN' && session?.user) {
+          const q = new URLSearchParams(window.location.search).get('q')?.trim();
+          router.replace(q ? `/?q=${encodeURIComponent(q)}` : '/');
+        }
+      });
+      unsubscribe = () => sub.subscription.unsubscribe();
     });
     return () => {
       mounted = false;
+      unsubscribe?.();
     };
-  }, [embedded, router]);
+  }, [embedded, notify, router]);
 
   const isSignup = mode === 'signup';
 
@@ -114,6 +156,27 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
       setError(
         'Supabase credentials are not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel Project Settings → Environment Variables (or .env.local locally) and redeploy.',
       );
+      return;
+    }
+
+    if (recoveryMode) {
+      if (password.length < 8) {
+        setError('New password must be at least 8 characters.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const { error: updErr } = await client.auth.updateUser({ password });
+        if (updErr) {
+          setError(updErr.message);
+          return;
+        }
+        notify('Password updated. You are now signed in.', 'success');
+        router.push(nextUrl);
+        router.refresh();
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
@@ -162,18 +225,21 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
           skills: skills.trim(),
           portfolio_link: portfolioLink.trim(),
         };
-        const { data, error: authErr } = await client.auth.signUp({
-          email: cleanEmail,
-          password,
-          options: {
-            data: profileData,
-            emailRedirectTo: `${window.location.origin}/login${querySuffix}`,
-          },
+        const res = await fetch('/api/auth/signup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: cleanEmail,
+            password,
+            ...profileData,
+          }),
         });
-        if (authErr) {
-          setError(authErr.message);
+        const signupJson = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          setError(signupJson.error ?? `Sign-up failed (${res.status}).`);
           return;
         }
+
         syncProfileToLocalStorage(
           {
             user_name: profileData.full_name,
@@ -183,16 +249,20 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
           },
           true,
         );
-        if (data.session) {
-          notify('Account created. Welcome to InternMail!', 'success');
-          router.push(nextUrl);
-          router.refresh();
-        } else {
-          setNeedsVerification(true);
-          setInfo(
-            `Account created for ${cleanEmail}. Check your inbox for the verification link, then sign in.`,
-          );
+
+        const { error: signInErr } = await client.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+        if (signInErr) {
+          setInfo('Account created. You can sign in now.');
+          router.push(`/login${querySuffix}`);
+          return;
         }
+
+        notify('Account created. Welcome to InternMail!', 'success');
+        router.push(nextUrl);
+        router.refresh();
       } else {
         const { data, error: authErr } = await client.auth.signInWithPassword({
           email: cleanEmail,
@@ -237,7 +307,7 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
       const { error: resendErr } = await client.auth.resend({
         type: 'signup',
         email: cleanEmail,
-        options: { emailRedirectTo: `${window.location.origin}/login${querySuffix}` },
+        options: { emailRedirectTo: `${getAuthSiteUrl()}/login${querySuffix}` },
       });
       if (resendErr) setError(resendErr.message);
       else setInfo(`Verification email re-sent to ${cleanEmail}.`);
@@ -259,7 +329,7 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
     setResetting(true);
     try {
       const { error: resetErr } = await client.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: `${window.location.origin}/login`,
+        redirectTo: `${getAuthSiteUrl()}/login`,
       });
       if (resetErr) setError(resetErr.message);
       else setInfo(`Password reset link sent to ${cleanEmail}.`);
@@ -446,31 +516,33 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
                 </>
               )}
 
-              <div>
-                <label htmlFor="auth-email" className="label">
-                  Email Address
-                </label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-2.5 size-4 text-placeholder" />
-                  <input
-                    id="auth-email"
-                    type="email"
-                    autoComplete="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@university.edu"
-                    className="input-field pl-9"
-                  />
+              {!recoveryMode && (
+                <div>
+                  <label htmlFor="auth-email" className="label">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute left-3 top-2.5 size-4 text-placeholder" />
+                    <input
+                      id="auth-email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@university.edu"
+                      className="input-field pl-9"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <label htmlFor="auth-password" className="label mb-0">
-                    Password
+                    {recoveryMode ? 'New Password' : 'Password'}
                   </label>
-                  {!isSignup && (
+                  {!isSignup && !recoveryMode && (
                     <button
                       type="button"
                       disabled={resetting}
@@ -486,11 +558,11 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
                   <input
                     id="auth-password"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete={isSignup ? 'new-password' : 'current-password'}
+                    autoComplete={isSignup || recoveryMode ? 'new-password' : 'current-password'}
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={isSignup ? 'At least 8 characters' : 'Enter your password'}
+                    placeholder={isSignup || recoveryMode ? 'At least 8 characters' : 'Enter your password'}
                     className="input-field pl-9 pr-10"
                   />
                   <button
@@ -538,12 +610,16 @@ export function AuthForm({ mode, embedded = false }: { mode: Mode; embedded?: bo
                   <LogIn className="size-4" />
                 )}
                 {submitting
-                  ? isSignup
-                    ? 'Creating account...'
-                    : 'Signing in...'
-                  : isSignup
-                    ? 'Create Account'
-                    : 'Sign In'}
+                  ? recoveryMode
+                    ? 'Updating password...'
+                    : isSignup
+                      ? 'Creating account...'
+                      : 'Signing in...'
+                  : recoveryMode
+                    ? 'Update Password'
+                    : isSignup
+                      ? 'Create Account'
+                      : 'Sign In'}
               </button>
             </form>
 

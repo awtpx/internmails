@@ -15,6 +15,7 @@ function cleanUrl(raw: string): string {
 export async function GET() {
   const url = cleanUrl(process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL ?? '');
   const anonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY ?? '').trim();
+  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://internmail.awtpx.in').trim().replace(/\/+$/, '');
   const configured =
     /^https?:\/\//.test(url) &&
     !url.includes('your-project-ref') &&
@@ -22,7 +23,7 @@ export async function GET() {
     !anonKey.startsWith('your-');
 
   return NextResponse.json(
-    { configured, url: configured ? url : '', anonKey: configured ? anonKey : '' },
+    { configured, url: configured ? url : '', anonKey: configured ? anonKey : '', siteUrl },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }

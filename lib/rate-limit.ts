@@ -62,6 +62,7 @@ type LimiterStore = {
   __internmailLimiters?: {
     liveScrape: SlidingWindowLimiter;
     votes: SlidingWindowLimiter;
+    signup: SlidingWindowLimiter;
     voteDedupe: Map<string, number>;
   };
 };
@@ -76,8 +77,11 @@ if (!store.__internmailLimiters) {
       intFromEnv('LIVE_SCRAPE_WINDOW_MINUTES', 10) * 60_000,
     ),
     votes: new SlidingWindowLimiter(30, 10 * 60_000),
+    signup: new SlidingWindowLimiter(10, 10 * 60_000),
     voteDedupe: new Map<string, number>(),
   };
+} else if (!store.__internmailLimiters.signup) {
+  store.__internmailLimiters.signup = new SlidingWindowLimiter(10, 10 * 60_000);
 }
 
 export const limiters = store.__internmailLimiters;
